@@ -32,8 +32,12 @@ System Audio Recording**, then relaunch Slightshot. Look for its menu bar icon.
 
 ```bash
 brew tap jmpijll/slightshot https://github.com/jmpijll/slightshot
-brew install --cask slightshot
+brew install --cask jmpijll/slightshot/slightshot
 ```
+
+If Homebrew asks you to trust the cask, review the
+[cask file](Casks/slightshot.rb) first. To allow just this cask, run
+`brew trust --cask jmpijll/slightshot/slightshot`, then repeat the install command.
 
 </details>
 

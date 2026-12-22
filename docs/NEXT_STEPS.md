@@ -1,10 +1,8 @@
-# Focus after 1.7.0
+# Focus after 1.7.1
 
-[1.7.0](https://github.com/jmpijll/slightshot/releases/tag/v1.7.0) is the
-current release. It includes the 20 October 2026 audit fixes for issues #38 to
-#49, plus the inbox test fix in #58 and staging-bookkeeping fix in #70.
-[Release verification](review/releases/v1.7.0/README.md) links their merged PRs
-and review evidence.
+[1.7.1](https://github.com/jmpijll/slightshot/releases/tag/v1.7.1) is the
+current release. See the [release verification](review/releases/v1.7.1/README.md)
+for downloads and validation.
 
 ## Audit fixes
 
@@ -49,6 +47,7 @@ outside this scope. Add features only when real usage shows a concrete need.
 | [1.5.1](https://github.com/jmpijll/slightshot/releases/tag/v1.5.1) | macOS update discovery with one shared build counter ([#35](https://github.com/jmpijll/slightshot/pull/35)). |
 | [1.6.0](https://github.com/jmpijll/slightshot/releases/tag/v1.6.0) | Scroll to resize new annotations, with a cursor circle showing the size ([#37](https://github.com/jmpijll/slightshot/pull/37)). |
 | [1.7.0](https://github.com/jmpijll/slightshot/releases/tag/v1.7.0) | Audit fixes #38 to #49 cover release checks, tooling, Mac unsaved work, notifications, text, shortcuts and selection, Windows launch, recording, settings and updates, and recording trim. Merged PRs [#50](https://github.com/jmpijll/slightshot/pull/50), [#51](https://github.com/jmpijll/slightshot/pull/51), [#52](https://github.com/jmpijll/slightshot/pull/52), [#53](https://github.com/jmpijll/slightshot/pull/53), [#54](https://github.com/jmpijll/slightshot/pull/54), [#55](https://github.com/jmpijll/slightshot/pull/55), [#56](https://github.com/jmpijll/slightshot/pull/56), [#57](https://github.com/jmpijll/slightshot/pull/57), [#59](https://github.com/jmpijll/slightshot/pull/59), [#60](https://github.com/jmpijll/slightshot/pull/60), [#63](https://github.com/jmpijll/slightshot/pull/63), [#64](https://github.com/jmpijll/slightshot/pull/64), and [#65](https://github.com/jmpijll/slightshot/pull/65). Inbox test #58 shipped in [#62](https://github.com/jmpijll/slightshot/pull/62), and staging bookkeeping #70 in [#71](https://github.com/jmpijll/slightshot/pull/71). Version preparation shipped in [#69](https://github.com/jmpijll/slightshot/pull/69). |
+| [1.7.1](https://github.com/jmpijll/slightshot/releases/tag/v1.7.1) | Retry abandoned Mac export cleanup and bound release download header reads ([#75](https://github.com/jmpijll/slightshot/pull/75)). |
 
 Each release has a [published-file validation record](review/releases/).
 Earlier releases are listed on the

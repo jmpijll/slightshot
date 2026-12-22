@@ -1,0 +1,124 @@
+{
+  "version": "1.7.1",
+  "build": "361",
+  "source_commit": "d438d7717a4a53aa0549d7620e51008a48488a80",
+  "release_url": "https://github.com/jmpijll/slightshot/releases/tag/v1.7.1",
+  "published_at_utc": "2026-12-22T11:07:10Z",
+  "release_run": "https://github.com/jmpijll/slightshot/actions/runs/51039216208",
+  "assets": [
+    {
+      "asset": "Slightshot-1.7.1.dmg",
+      "url": "https://github.com/jmpijll/slightshot/releases/download/v1.7.1/Slightshot-1.7.1.dmg",
+      "github_asset_digest": "sha256:f7c1ee00ec268ab229165d2bdc11041c1be7e871b0f32b28087fcca16fa8de0e",
+      "downloaded_sha256": "f7c1ee00ec268ab229165d2bdc11041c1be7e871b0f32b28087fcca16fa8de0e",
+      "github_size_bytes": 2559170,
+      "downloaded_size_bytes": 2559170
+    },
+    {
+      "asset": "Slightshot-windows-arm64-setup.exe",
+      "url": "https://github.com/jmpijll/slightshot/releases/download/v1.7.1/Slightshot-windows-arm64-setup.exe",
+      "github_asset_digest": "sha256:4b6584e8bf02c259b896172be87d583673fb3e5a9e7fa9d16779b75a54db26c6",
+      "downloaded_sha256": "4b6584e8bf02c259b896172be87d583673fb3e5a9e7fa9d16779b75a54db26c6",
+      "github_size_bytes": 50038658,
+      "downloaded_size_bytes": 50038658,
+      "pe_machine": "0x14c",
+      "version_metadata": [
+        {
+          "FileVersion": "1.7.1.0",
+          "ProductName": "Slightshot",
+          "ProductVersion": "1.7.1"
+        }
+      ]
+    },
+    {
+      "asset": "Slightshot-windows-arm64.zip",
+      "url": "https://github.com/jmpijll/slightshot/releases/download/v1.7.1/Slightshot-windows-arm64.zip",
+      "github_asset_digest": "sha256:9aff55f27ad46f0d23cb6202ad1a9439c5c0c8f13576fdd12612e92eaeec49dd",
+      "downloaded_sha256": "9aff55f27ad46f0d23cb6202ad1a9439c5c0c8f13576fdd12612e92eaeec49dd",
+      "github_size_bytes": 71172764,
+      "downloaded_size_bytes": 71172764,
+      "zip_entries": [
+        "Slightshot.exe"
+      ],
+      "pe_machine": "0xaa64",
+      "version_metadata": [
+        {
+          "FileVersion": "1.7.1.0",
+          "ProductName": "Slightshot",
+          "ProductVersion": "1.7.1+d438d7717a4a53aa0549d7620e51008a48488a80"
+        }
+      ]
+    },
+    {
+      "asset": "Slightshot-windows-x64-setup.exe",
+      "url": "https://github.com/jmpijll/slightshot/releases/download/v1.7.1/Slightshot-windows-x64-setup.exe",
+      "github_asset_digest": "sha256:463c81a82c509f9734fdd10c3878dc34f231b1aacb48c6d071ff4b73d88df2e6",
+      "downloaded_sha256": "463c81a82c509f9734fdd10c3878dc34f231b1aacb48c6d071ff4b73d88df2e6",
+      "github_size_bytes": 56157972,
+      "downloaded_size_bytes": 56157972,
+      "pe_machine": "0x14c",
+      "version_metadata": [
+        {
+          "FileVersion": "1.7.1.0",
+          "ProductName": "Slightshot",
+          "ProductVersion": "1.7.1"
+        }
+      ]
+    },
+    {
+      "asset": "Slightshot-windows-x64.zip",
+      "url": "https://github.com/jmpijll/slightshot/releases/download/v1.7.1/Slightshot-windows-x64.zip",
+      "github_asset_digest": "sha256:7beed61d3dece9d351b9066fe8dd606f28276a710be36f6c69067cbc4741e1ea",
+      "downloaded_sha256": "7beed61d3dece9d351b9066fe8dd606f28276a710be36f6c69067cbc4741e1ea",
+      "github_size_bytes": 76049278,
+      "downloaded_size_bytes": 76049278,
+      "zip_entries": [
+        "Slightshot.exe"
+      ],
+      "pe_machine": "0x8664",
+      "version_metadata": [
+        {
+          "FileVersion": "1.7.1.0",
+          "ProductName": "Slightshot",
+          "ProductVersion": "1.7.1+d438d7717a4a53aa0549d7620e51008a48488a80"
+        }
+      ]
+    }
+  ],
+  "feed_commit": "0e1cd31ba5c6188d7f0d8ec32c164345798a77b1",
+  "feed_sha256": "3bd7f6119d9878cfd174d2786f2899c715858b7d797588b85411047c3fc9e895",
+  "feed_downloads": [
+    "https://github.com/jmpijll/slightshot/releases/download/v1.7.1/Slightshot-1.7.1.dmg: 2559170 bytes",
+    "https://github.com/jmpijll/slightshot/releases/download/v1.7.0/Slightshot-1.7.0.dmg: 2560132 bytes",
+    "https://github.com/jmpijll/slightshot/releases/download/v1.6.0/Slightshot-1.6.0.dmg: 2364817 bytes"
+  ],
+  "mac_metadata": {
+    "CFBundleShortVersionString": "1.7.1",
+    "CFBundleVersion": "361",
+    "CFBundleIdentifier": "com.jmpijll.slightshot",
+    "LSMinimumSystemVersion": "27.0",
+    "SUFeedURL": "https://jmpijll.github.io/slightshot/appcast.xml"
+  },
+  "mac_architecture": "arm64",
+  "feed_signature_checks": [
+    "Appcast signature for Slightshot-1.7.1.dmg verifies with SPARKLE_PUBLIC_KEY.",
+    "Appcast signature for Slightshot-1.7.1.dmg verifies with SUPublicEDKey."
+  ],
+  "mac_checks": {
+    "hdiutil verify": "passed",
+    "DMG codesign": "passed",
+    "DMG stapler": "passed",
+    "DMG Gatekeeper": "passed",
+    "app codesign including nested code": "passed",
+    "app Developer ID and hardened runtime": "passed",
+    "app stapler": "passed",
+    "app Gatekeeper": "passed"
+  },
+  "verified_at_utc": "2026-12-22T11:08:04.684868+00:00",
+  "pages_run": "https://github.com/jmpijll/slightshot/actions/runs/51041771153",
+  "homebrew": {
+    "version": "1.7.1",
+    "style": "passed",
+    "fetch_matches_public_dmg": true
+  }
+}

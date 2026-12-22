@@ -2,29 +2,15 @@
 
 ## Current status
 
-Version [1.7.0](https://github.com/jmpijll/slightshot/releases/tag/v1.7.0) is live
-with a signed, Apple-notarised Mac DMG and unsigned Windows x64/ARM64 setup and
-portable previews. This release protects unsaved Mac work, fixes editor text,
-selection and shortcut behavior, improves Windows recording and settings
-recovery, adds an on-demand Windows update check, and adds recording trim on
-both platforms. The release also hardens publication and export bookkeeping.
+Version [1.7.1](https://github.com/jmpijll/slightshot/releases/tag/v1.7.1) is live.
+The Mac DMG is signed and Apple-notarised. Windows x64 and ARM64 setup and
+portable builds remain unsigned previews. The patch retries cleanup of
+abandoned Mac recording exports and fixes HTTP header deadlines in the
+release download checks.
 
-Release source: `c03ad49dbf1c19578d0cee0e10fb502a79e3b016`. Mac build 350 uses the
-full source Git-history counter and exceeds the previous public build 207.
-All five public downloads passed independent checksum, size and version checks.
-Both portable Windows executables embed the release source commit in their
-ProductVersion. The Mac app and DMG passed Developer ID signature, stapled-ticket
-and Gatekeeper checks. The live Sparkle feed matches the committed feed at
-`3cf1cc65cd8a6daaebe04bf595ce972ccf63ca95` and passes the public-download gate.
-The exact-source release run passed Windows validation, Mac notarisation,
-feed signing and publication.
-
-Windows previews remain unsigned. Print Screen callback registration and
-detection passed on CI without a physical key. ARM64 is cross-built and
-inspected only. Real Windows sign-out and a real Sparkle install-and-relaunch
-were not exercised end to end. See the
-[release verification](review/releases/v1.7.0/README.md) and
-[published-file validation](review/releases/v1.7.0-validation.json).
+See the [release verification](review/releases/v1.7.1/README.md) and
+[published-file checks](review/releases/v1.7.1-validation.json) for the source
+commit, build number, downloads and update feed.
 
 The release workflow publishes after Windows validation, Mac notarisation and
 an independent check of the update feed's signature. A separate publish job
@@ -36,16 +22,12 @@ Manual verification runs leave **publish** disabled and preserve a signed,
 notarised DMG as a seven-day artifact without changing public downloads or feed.
 Regular CI provides an ad-hoc-signed review DMG; see [builds and runners](CI.md).
 
-## Prepare the next patch
+## Prepare a patch
 
-The next patch is **1.7.1**. It retries cleanup of abandoned Mac recording
-exports when a drive becomes available again and enforces download deadlines
-while the release checks read HTTP headers. See the
-[regression tests](review/backlog-reliability/README.md).
-
+Use the next unpublished version in the examples below, currently 1.7.2.
 Set the default version in [the Windows project](../Windows/Slightshot/Slightshot.csproj)
 before tagging. Release builds take their version from the tag or workflow
-input. For a local Mac preview before the tag exists, use `make app VERSION=1.7.1`.
+input. For a local Mac preview before the tag exists, use `make app VERSION=1.7.2`.
 Leave the build number to Git history. The workflow publishes the signed
 appcast. [Update Homebrew](#update-homebrew) only after the final DMG is live.
 
@@ -106,7 +88,7 @@ Run the Release workflow from the branch to check, using the next unpublished
 version and leaving **publish** disabled:
 
 ```bash
-gh workflow run release.yml --ref BRANCH -f version=1.7.1 -F publish=false
+gh workflow run release.yml --ref BRANCH -f version=1.7.2 -F publish=false
 ```
 
 A successful run confirms certificate import, app and DMG notarisation,
@@ -150,8 +132,8 @@ Apple signing secrets. See [Windows installation and local builds](windows.md#in
 Commit and push the release changes to `main`, then tag a commit on `main`:
 
 ```bash
-git tag v1.7.1
-git push origin v1.7.1
+git tag v1.7.2
+git push origin v1.7.2
 ```
 
 Use a new version for every published binary. Do not replace an existing download
@@ -223,7 +205,7 @@ version in a trailing comment. Dependabot proposes grouped action updates weekly
 ### Local release
 
 ```bash
-NOTARY_PROFILE=slightshot make release VERSION=1.7.1
+NOTARY_PROFILE=slightshot make release VERSION=1.7.2
 ```
 
 This produces a signed, notarised disk image locally. It does not publish a
@@ -256,7 +238,7 @@ After the release is live, update `version` and `sha256` in
 [Casks/slightshot.rb](../Casks/slightshot.rb) using the final stapled disk image:
 
 ```bash
-shasum -a 256 build/Slightshot-1.7.1.dmg
+shasum -a 256 build/Slightshot-1.7.2.dmg
 ```
 
 ## Check release scripts
@@ -277,7 +259,7 @@ blocks publication. The workflow checks out full history; do not substitute a
 workflow-run counter. Verify the next release's metadata before building with:
 
 ```bash
-python3 Scripts/release_metadata.py --version 1.7.1 --appcast public/appcast.xml
+python3 Scripts/release_metadata.py --version 1.7.2 --appcast public/appcast.xml
 ```
 
 ```bash

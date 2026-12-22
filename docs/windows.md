@@ -40,7 +40,7 @@ no background polling. About and Settings show the version embedded in the
 running executable.
 See the [update check dialogs and native validation](review/windows-update-check/README.md).
 
-See the [1.7.0 published-file validation and native editor evidence](review/releases/v1.7.0/README.md).
+See the [1.7.1 published-file validation](review/releases/v1.7.1/README.md).
 
 ## Installer
 

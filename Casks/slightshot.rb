@@ -1,6 +1,6 @@
 cask "slightshot" do
-  version "1.7.0"
-  sha256 "3cf899fa552b241873499e84f52ddf8da61d2444a35367a878bded25c2e84b44"
+  version "1.7.1"
+  sha256 "f7c1ee00ec268ab229165d2bdc11041c1be7e871b0f32b28087fcca16fa8de0e"
 
   url "https://github.com/jmpijll/slightshot/releases/download/v#{version}/Slightshot-#{version}.dmg"
   name "Slightshot"
