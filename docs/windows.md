@@ -10,15 +10,15 @@ limit Windows 10 support to certain Enterprise/LTSC editions.
 
 ## Download and updates
 
-Version [1.5.1](https://github.com/jmpijll/slightshot/releases/tag/v1.5.1) offers
-[x64 setup](https://github.com/jmpijll/slightshot/releases/download/v1.5.1/Slightshot-windows-x64-setup.exe)
-and [ARM64 setup](https://github.com/jmpijll/slightshot/releases/download/v1.5.1/Slightshot-windows-arm64-setup.exe).
+The [latest release](https://github.com/jmpijll/slightshot/releases/latest) offers
+[x64 setup](https://github.com/jmpijll/slightshot/releases/latest/download/Slightshot-windows-x64-setup.exe)
+and [ARM64 setup](https://github.com/jmpijll/slightshot/releases/latest/download/Slightshot-windows-arm64-setup.exe).
 Choose x64 for an Intel/AMD PC or ARM64 for a Windows on Arm PC, quit any running
 Slightshot copy, then run setup. See [Installer](#installer) for upgrades and
 switching from portable to installed.
 
-Portable [x64 ZIP](https://github.com/jmpijll/slightshot/releases/download/v1.5.1/Slightshot-windows-x64.zip)
-and [ARM64 ZIP](https://github.com/jmpijll/slightshot/releases/download/v1.5.1/Slightshot-windows-arm64.zip)
+Portable [x64 ZIP](https://github.com/jmpijll/slightshot/releases/latest/download/Slightshot-windows-x64.zip)
+and [ARM64 ZIP](https://github.com/jmpijll/slightshot/releases/latest/download/Slightshot-windows-arm64.zip)
 downloads remain available. Extract the ZIP and double-click its only file,
 `Slightshot.exe`. Setup and the portable app both bundle the .NET runtime;
 you do not need to install it separately.
@@ -40,7 +40,7 @@ no background polling. About and Settings show the version embedded in the
 running executable.
 See the [update check dialogs and native validation](review/windows-update-check/README.md).
 
-See the [1.5.1 published-file validation and native editor evidence](review/releases/v1.5.1/README.md).
+See the [1.7.0 published-file validation and native editor evidence](review/releases/v1.7.0/README.md).
 
 ## Installer
 
@@ -149,8 +149,9 @@ Install [Inno Setup 7.1.0](https://jrsoftware.org/isdl.php) on Windows and use
 After the portable publish above, wrap each architecture's executable in setup:
 
 ```powershell
-./Scripts/build_windows_installer.ps1 -Runtime win-x64 -Version 1.5.1 -PublishDirectory Windows/artifacts/win-x64 -OutputDirectory Windows/artifacts/installers -CompilerPath 'C:\Program Files\Inno Setup 7\ISCC.exe'
-./Scripts/build_windows_installer.ps1 -Runtime win-arm64 -Version 1.5.1 -PublishDirectory Windows/artifacts/win-arm64 -OutputDirectory Windows/artifacts/installers -CompilerPath 'C:\Program Files\Inno Setup 7\ISCC.exe'
+$version = ([xml](Get-Content Windows/Slightshot/Slightshot.csproj -Raw)).Project.PropertyGroup.Version
+./Scripts/build_windows_installer.ps1 -Runtime win-x64 -Version $version -PublishDirectory Windows/artifacts/win-x64 -OutputDirectory Windows/artifacts/installers -CompilerPath 'C:\Program Files\Inno Setup 7\ISCC.exe'
+./Scripts/build_windows_installer.ps1 -Runtime win-arm64 -Version $version -PublishDirectory Windows/artifacts/win-arm64 -OutputDirectory Windows/artifacts/installers -CompilerPath 'C:\Program Files\Inno Setup 7\ISCC.exe'
 ```
 
 Use the version embedded in the published app; the builder rejects a mismatch.
@@ -203,8 +204,8 @@ Blur and Pixelate obscure a dragged rectangle using the frozen screenshot and
 earlier annotations. The live preview, committed image and export share the
 same compositor; later marks remain on top, and Undo removes the last effect.
 Blur uses an 8-point radius and pixelation uses 12-point blocks, scaled for the
-monitor's DPI. The cached committed image is reused while dragging. These tools
-apply to screenshot output, not live video recordings.
+monitor's DPI. The cached committed image is reused while dragging. For recordings,
+add these effects in the [recording editor](#screen-recording) after capture.
 
 Redo restores the original committed annotation, including text, raster effects and
 step numbers. A new committed annotation or new selection clears Redo. The text
@@ -339,7 +340,8 @@ recording, so saving without touching it keeps every frame. Play and scrubbing
 stay inside the trim, Undo and Redo include trim changes, and **Keep whole
 recording** resets the trim. Annotations keep their times; any part outside
 the trim is left out of the saved MP4, and timing inside it shifts with the new
-start. Every quality saves only the trimmed range.
+start. Every quality saves only the trimmed range. See the
+[native Windows editor with trim and annotation timing](review/video-trim/windows-editor-trim.png).
 
 | Quality | Maximum side | Frame rate |
 | --- | --- | --- |

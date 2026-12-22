@@ -36,6 +36,19 @@ Manual verification runs leave **publish** disabled and preserve a signed,
 notarised DMG as a seven-day artifact without changing public downloads or feed.
 Regular CI provides an ad-hoc-signed review DMG; see [builds and runners](CI.md).
 
+## Prepare the next patch
+
+The next patch is **1.7.1**. It retries cleanup of abandoned Mac recording
+exports when a drive becomes available again and enforces download deadlines
+while the release checks read HTTP headers. See the
+[regression tests](review/backlog-reliability/README.md).
+
+Set the default version in [the Windows project](../Windows/Slightshot/Slightshot.csproj)
+before tagging. Release builds take their version from the tag or workflow
+input. For a local Mac preview before the tag exists, use `make app VERSION=1.7.1`.
+Leave the build number to Git history. The workflow publishes the signed
+appcast. [Update Homebrew](#update-homebrew) only after the final DMG is live.
+
 ## Set up Apple notarisation locally
 
 Create an app-specific password at [account.apple.com](https://account.apple.com/),
@@ -93,7 +106,7 @@ Run the Release workflow from the branch to check, using the next unpublished
 version and leaving **publish** disabled:
 
 ```bash
-gh workflow run release.yml --ref BRANCH -f version=1.6.1 -F publish=false
+gh workflow run release.yml --ref BRANCH -f version=1.7.1 -F publish=false
 ```
 
 A successful run confirms certificate import, app and DMG notarisation,
@@ -137,8 +150,8 @@ Apple signing secrets. See [Windows installation and local builds](windows.md#in
 Commit and push the release changes to `main`, then tag a commit on `main`:
 
 ```bash
-git tag v1.6.1
-git push origin v1.6.1
+git tag v1.7.1
+git push origin v1.7.1
 ```
 
 Use a new version for every published binary. Do not replace an existing download
@@ -210,7 +223,7 @@ version in a trailing comment. Dependabot proposes grouped action updates weekly
 ### Local release
 
 ```bash
-NOTARY_PROFILE=slightshot make release VERSION=1.6.1
+NOTARY_PROFILE=slightshot make release VERSION=1.7.1
 ```
 
 This produces a signed, notarised disk image locally. It does not publish a
@@ -243,7 +256,7 @@ After the release is live, update `version` and `sha256` in
 [Casks/slightshot.rb](../Casks/slightshot.rb) using the final stapled disk image:
 
 ```bash
-shasum -a 256 build/Slightshot-1.6.1.dmg
+shasum -a 256 build/Slightshot-1.7.1.dmg
 ```
 
 ## Check release scripts
@@ -264,7 +277,7 @@ blocks publication. The workflow checks out full history; do not substitute a
 workflow-run counter. Verify the next release's metadata before building with:
 
 ```bash
-python3 Scripts/release_metadata.py --version 1.6.1 --appcast public/appcast.xml
+python3 Scripts/release_metadata.py --version 1.7.1 --appcast public/appcast.xml
 ```
 
 ```bash
