@@ -3,6 +3,14 @@
     <channel>
         <title>Slightshot</title>
         <item>
+            <title>1.7.1</title>
+            <pubDate>Tue, 22 Dec 2026 11:06:18 +0000</pubDate>
+            <sparkle:version>361</sparkle:version>
+            <sparkle:shortVersionString>1.7.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/jmpijll/slightshot/releases/download/v1.7.1/Slightshot-1.7.1.dmg" length="2559170" type="application/octet-stream" sparkle:edSignature="R37SLslANH2tkKwr61ut+y+1dukK8SkFThpglum/Xn2irvQf6UYiRnIF/6l9J968+uIMmfmbLkQBY+3rjXxrDw=="/>
+        </item>
+        <item>
             <title>1.7.0</title>
             <pubDate>Tue, 20 Oct 2026 16:20:21 +0000</pubDate>
             <sparkle:version>350</sparkle:version>
@@ -17,14 +25,6 @@
             <sparkle:shortVersionString>1.6.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
             <enclosure url="https://github.com/jmpijll/slightshot/releases/download/v1.6.0/Slightshot-1.6.0.dmg" length="2364817" type="application/octet-stream" sparkle:edSignature="/vTeFof/wPakHqBYpDmTMk3tpPD02Z0Y6SYkjSGGwr8FM7ighBxPa8m+59vEffetqwTdFF7+pQO9es0xfvEZAw=="/>
-        </item>
-        <item>
-            <title>1.5.1</title>
-            <pubDate>Sun, 11 Oct 2026 00:40:33 +0000</pubDate>
-            <sparkle:version>195</sparkle:version>
-            <sparkle:shortVersionString>1.5.1</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/jmpijll/slightshot/releases/download/v1.5.1/Slightshot-1.5.1.dmg" length="2306638" type="application/octet-stream" sparkle:edSignature="t+UDvvH+cTZI0HE1M/xZEgyys1ASgRG1x5UU4BybUQSYLug6h/lAemMYX62F1t5zJJDjtyUFZtG3xliqJsamDg=="/>
         </item>
     </channel>
 </rss>
