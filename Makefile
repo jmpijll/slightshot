@@ -18,7 +18,7 @@ help:
 	@echo "make notarize    notarise and staple the disk image"
 	@echo "make release     app + dmg + notarize"
 	@echo "make icon        regenerate app, menu bar and README artwork"
-	@echo "make test        verify annotation rendering and video export"
+	@echo "make test        run Swift tests, Python release/packaging tests and icon check"
 	@echo "make lint        run SwiftLint in strict mode"
 	@echo "make clean       remove build artefacts"
 
@@ -53,9 +53,12 @@ icon:
 
 test:
 	swift test
+	python3 -m unittest discover -s Tests -v
+	python3 Scripts/generate_ui_icons.py --check
 
 lint:
-	@if command -v swiftlint > /dev/null; then swiftlint --strict --quiet; else echo "swiftlint not installed; skipping"; fi
+	@command -v swiftlint > /dev/null || { echo "swiftlint not installed (brew install swiftlint)" >&2; exit 1; }
+	swiftlint --strict --quiet
 
 clean:
 	swift package clean

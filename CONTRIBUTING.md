@@ -12,7 +12,8 @@ git clone https://github.com/jmpijll/slightshot.git
 cd slightshot
 ```
 
-On macOS, you need macOS 27 and the Xcode 27 command line tools. Run `make run`.
+On macOS, you need macOS 15 (Sequoia) or later and the Swift 6.2+ / Xcode
+command line tools. Run `make run`.
 The app is a plain Swift package. Open `Package.swift` in Xcode if you prefer
 working there. `make run` builds `build/Slightshot.app`, signs it with
 an available Developer ID or an ad-hoc signature, and launches it.
@@ -24,8 +25,8 @@ an available Developer ID or an ad-hoc signature, and launches it.
 | `make dmg` | Disk image |
 | `make release` | App and disk image, with notarisation and stapling |
 | `make icon` | Regenerate app, menu bar and README artwork |
-| `make lint` | Run SwiftLint, if installed |
-| `make test` | Verify raster effects, annotation export and recording |
+| `make lint` | Run SwiftLint in strict mode (fails if `swiftlint` is not installed) |
+| `make test` | Run Swift tests, Python release/packaging tests, and shared icon check |
 
 To write Mac debug logs to the terminal:
 
@@ -68,10 +69,14 @@ Mockups and generated illustrations do not demonstrate an implemented feature.
 For internal changes, show the relevant measured or validation result; for
 documentation changes, show the rendered content that changed.
 
-Keep captures focused and free of personal information. Attach them to the PR
-or store them in `docs/review/<change>/`; temporary CI artifacts alone are not
-a lasting review record. Include the checks run separately: visual evidence
-helps review and complements tests.
+Keep captures focused and free of personal information. Attach images and videos
+directly in the GitHub PR description or comments — do **not** commit binary
+screenshots, videos, or ad-hoc capture scripts into `docs/review/` in git.
+Temporary CI artifacts alone are not a lasting review record. Do **not** compile
+review harnesses or smoke tests into shipping app binaries; keep automated
+review fixtures in dedicated test or smoke targets (`Tests/SlightshotTests`,
+`Windows/Slightshot.SmokeTests`). Include the checks run separately: visual
+evidence helps review and complements tests.
 
 ## Design principles
 
@@ -93,6 +98,7 @@ Write original code and keep it efficient.
 | `Windows/Slightshot` | WPF capture/editor, settings, output and recording |
 | `Windows/Slightshot.Core` | Platform-independent Windows geometry and raster logic |
 | `Windows/Slightshot.Core.Tests` | Windows core regression checks |
+| `Windows/Slightshot.SmokeTests` | Native Windows UI/media smoke-test runner (not shipped) |
 | `Windows/Installer` | Per-user setup configuration and branding |
 | `Resources/UI` | Original toolbar glyphs shared by both platforms |
 | `Scripts/` | Bundle, sign, notarise, disk image, Windows packaging and icons |

@@ -7,17 +7,44 @@ public enum LaunchCommand { CaptureArea, SaveFullScreen, CopyFullScreen }
 
 public static class LaunchArguments
 {
-    private static readonly (string Argument, LaunchCommand Command)[] Commands =
-        [("--capture-area", LaunchCommand.CaptureArea), ("--capture-full", LaunchCommand.SaveFullScreen), ("--copy-full", LaunchCommand.CopyFullScreen)];
+    private static readonly (string Argument, string UrlHost, LaunchCommand Command)[] Commands =
+    [
+        ("--capture-area", "capture-area", LaunchCommand.CaptureArea),
+        ("--capture-full", "capture-full", LaunchCommand.SaveFullScreen),
+        ("--copy-full", "copy-full", LaunchCommand.CopyFullScreen)
+    ];
 
     /// No arguments is a valid launch without a command.
+    /// Accepts CLI flags (--capture-area, --capture-full, --copy-full) and
+    /// slightshot:// URLs (slightshot://capture-area, slightshot://capture-full, slightshot://copy-full).
     public static bool TryParse(IReadOnlyList<string> arguments, out LaunchCommand? command)
     {
         command = null;
         if (arguments.Count == 0) return true;
         if (arguments.Count > 1) return false;
+        string raw = arguments[0];
         foreach (var entry in Commands)
-            if (entry.Argument == arguments[0]) { command = entry.Command; return true; }
+            if (entry.Argument == raw) { command = entry.Command; return true; }
+        if (TryParseUrl(raw, out var urlCommand)) { command = urlCommand; return true; }
+        return false;
+    }
+
+    public static bool TryParseUrl(string raw, out LaunchCommand command)
+    {
+        command = default;
+        if (string.IsNullOrWhiteSpace(raw) || !raw.StartsWith("slightshot://", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) || !string.Equals(uri.Scheme, "slightshot", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!string.IsNullOrEmpty(uri.AbsolutePath) && uri.AbsolutePath != "/")
+            return false;
+        string host = uri.Host;
+        foreach (var entry in Commands)
+            if (string.Equals(entry.UrlHost, host, StringComparison.OrdinalIgnoreCase))
+            {
+                command = entry.Command;
+                return true;
+            }
         return false;
     }
 

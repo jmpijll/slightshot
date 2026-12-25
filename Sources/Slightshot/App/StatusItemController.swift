@@ -51,10 +51,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
 
         menu.addItem(item("Capture Area", settings.captureAreaHotKey, #selector(captureArea)))
-        menu.addItem(item("Capture Area in 5 Seconds", nil, #selector(delayedCapture)))
+        menu.addItem(item("Capture Area in \(settings.delayedCaptureSeconds) Seconds",
+                          settings.delayedCaptureHotKey, #selector(delayedCapture)))
         menu.addItem(item("Capture Full Screen", settings.saveFullScreenHotKey, #selector(saveFullScreen)))
         menu.addItem(item("Copy Full Screen", settings.copyFullScreenHotKey, #selector(copyFullScreen)))
-        menu.addItem(item("Edit Image from Clipboard", nil, #selector(editClipboard)))
+        let editClipboardItem = item("Edit Image from Clipboard", nil, #selector(editClipboard))
+        editClipboardItem.isEnabled = ClipboardImage.hasImage()
+        menu.addItem(editClipboardItem)
         menu.addItem(.separator())
 
         menu.addItem(item("Open Screenshots Folder", nil, #selector(openFolder)))

@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Package a single-file Windows publish without hiding missing dependencies."""
 
 import argparse

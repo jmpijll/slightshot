@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
@@ -8,17 +9,40 @@ namespace Slightshot;
 
 internal static class AnnotationRenderer
 {
+    private static readonly ConcurrentDictionary<(string Hex, byte Alpha), SolidColorBrush> BrushCache = new();
+
     internal static SolidColorBrush Brush(string hex, double alpha = 1)
     {
-        var color = (Color)ColorConverter.ConvertFromString(hex);
-        color.A = (byte)Math.Round(255 * alpha);
-        var brush = new SolidColorBrush(color); brush.Freeze(); return brush;
+        byte a = (byte)Math.Round(255 * Math.Clamp(alpha, 0, 1));
+        return BrushCache.GetOrAdd((hex, a), static key =>
+        {
+            var color = (Color)ColorConverter.ConvertFromString(key.Hex);
+            color.A = key.Alpha;
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        });
     }
+
     internal static Point Point(PointD p) => new(p.X, p.Y);
     internal static Rect Rect(RectD r) => new(r.X, r.Y, Math.Max(0, r.Width), Math.Max(0, r.Height));
-    internal static FormattedText Text(string text, double size, Brush brush, double pixelsPerDip = 1, bool monospace = false) => new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface(new FontFamily(monospace ? "Consolas" : "Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), size, brush, pixelsPerDip);
 
-    public static void Draw(DrawingContext dc, Annotation annotation, double pixelsPerDip = 1)
+    internal static FormattedText Text(string text, double size, Brush brush, double pixelsPerDip = 1, bool monospace = false, double maxWidth = 0)
+    {
+        var formatted = new FormattedText(
+            text,
+            CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            new Typeface(new FontFamily(monospace ? "Consolas" : "Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
+            size,
+            brush,
+            pixelsPerDip);
+        if (maxWidth > 0 && double.IsFinite(maxWidth))
+            formatted.MaxTextWidth = maxWidth;
+        return formatted;
+    }
+
+    public static void Draw(DrawingContext dc, Annotation annotation, double pixelsPerDip = 1, RectD? spotlightClip = null)
     {
         var points = annotation.Points;
         if (points.Length == 0) return;
@@ -58,20 +82,44 @@ internal static class AnnotationRenderer
                 var rectangle = Rect(RectD.Between(points[0], points[^1]));
                 if (rectangle.Width < width || rectangle.Height < width) break;
                 rectangle.Inflate(-width / 2, -width / 2);
-                dc.DrawRectangle(null, new Pen(brush, width), rectangle); break;
+                var rectPen = new Pen(brush, width); rectPen.Freeze();
+                dc.DrawRectangle(null, rectPen, rectangle); break;
+            case Tool.Ellipse:
+                var ellipseRect = Rect(RectD.Between(points[0], points[^1]));
+                if (ellipseRect.Width < width || ellipseRect.Height < width) break;
+                ellipseRect.Inflate(-width / 2, -width / 2);
+                var ellipsePen = new Pen(brush, width); ellipsePen.Freeze();
+                dc.DrawEllipse(null, ellipsePen, new Point(ellipseRect.X + ellipseRect.Width / 2, ellipseRect.Y + ellipseRect.Height / 2), ellipseRect.Width / 2, ellipseRect.Height / 2);
+                break;
+            case Tool.Spotlight:
+                DrawSpotlight(dc, RectD.Between(points[0], points[^1]), spotlightClip);
+                break;
             case Tool.Text:
-                // The same two-pass text rendering is used live and in exported pixels.
-                dc.DrawText(Text(annotation.Text, annotation.FontSize, Brush("#000000", 0.55), pixelsPerDip), new(start.X, start.Y + 1));
-                dc.DrawText(Text(annotation.Text, annotation.FontSize, brush, pixelsPerDip), start); break;
+                // Match TextBox wrapping width so committed text wraps identically to typed text.
+                dc.DrawText(Text(annotation.Text, annotation.FontSize, Brush("#000000", 0.55), pixelsPerDip, maxWidth: annotation.MaxWidth), new(start.X, start.Y + 1));
+                dc.DrawText(Text(annotation.Text, annotation.FontSize, brush, pixelsPerDip, maxWidth: annotation.MaxWidth), start); break;
             case Tool.Step: DrawStep(dc, annotation, brush, start, pixelsPerDip); break;
         }
+    }
+
+    private static void DrawSpotlight(DrawingContext dc, RectD focus, RectD? clip)
+    {
+        if (focus.Width < 1 || focus.Height < 1) return;
+        Rect outer = clip is { } c ? Rect(c) : new Rect(-10000, -10000, 20000, 20000);
+        Rect hole = Rect(focus);
+        var dim = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(outer), new RectangleGeometry(hole, 4, 4));
+        dim.Freeze();
+        dc.DrawGeometry(Brush("#000000", 0.52), null, dim);
+        var borderPen = new Pen(Brush("#FFFFFF", 0.85), 1.5); borderPen.Freeze();
+        dc.DrawRoundedRectangle(null, borderPen, hole, 4, 4);
     }
 
     private static void DrawStep(DrawingContext dc, Annotation annotation, SolidColorBrush brush, Point center, double pixelsPerDip)
     {
         double scale = annotation.EffectiveStepScale;
         double radius = annotation.StepDiameter / 2 - 0.75 * scale;
-        dc.DrawEllipse(brush, new Pen(Brushes.White, 1.5 * scale), center, radius, radius);
+        var ringPen = new Pen(Brushes.White, 1.5 * scale); ringPen.Freeze();
+        dc.DrawEllipse(brush, ringPen, center, radius, radius);
         var color = brush.Color;
         double brightness = (0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B) / 255;
         var text = Text(annotation.StepNumber.ToString(CultureInfo.InvariantCulture), 18 * scale, brightness > 0.6 ? Brushes.Black : Brushes.White, pixelsPerDip);
@@ -80,21 +128,25 @@ internal static class AnnotationRenderer
         dc.DrawGeometry(brightness > 0.6 ? Brushes.Black : Brushes.White, null, glyph);
     }
 
-    public static BitmapSource Flatten(CapturedDisplay display, RectD selection, IEnumerable<Annotation> annotations, bool nativeResolution)
+    public static BitmapSource Flatten(CapturedDisplay display, RectD selection, IEnumerable<Annotation> annotations, bool nativeResolution, bool backdrop = false)
     {
         var composed = new AnnotationCompositor(display.Source).Committed(selection, annotations.ToArray());
-        if (nativeResolution) return composed;
-        int width = Math.Max(1, (int)Math.Round(selection.Width)), height = Math.Max(1, (int)Math.Round(selection.Height));
-        var visual = new DrawingVisual();
-        using (var dc = visual.RenderOpen())
-            dc.DrawImage(composed, new Rect(0, 0, selection.Width, selection.Height));
-        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(visual); bitmap.Freeze(); return bitmap;
+        if (!nativeResolution)
+        {
+            int width = Math.Max(1, (int)Math.Round(selection.Width)), height = Math.Max(1, (int)Math.Round(selection.Height));
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen())
+                dc.DrawImage(composed, new Rect(0, 0, selection.Width, selection.Height));
+            var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(visual); bitmap.Freeze();
+            composed = bitmap;
+        }
+        return backdrop ? BackdropRenderer.Apply(composed) : composed;
     }
 
-    public static BitmapSource Flatten(EditorImageSource source, RectD selection, IEnumerable<Annotation> annotations)
+    public static BitmapSource Flatten(EditorImageSource source, RectD selection, IEnumerable<Annotation> annotations, bool backdrop = false)
     {
-        return new AnnotationCompositor(source).Committed(source.AlignedSelection(selection), annotations.ToArray());
+        var composed = new AnnotationCompositor(source).Committed(source.AlignedSelection(selection), annotations.ToArray());
+        return backdrop ? BackdropRenderer.Apply(composed) : composed;
     }
-
 }

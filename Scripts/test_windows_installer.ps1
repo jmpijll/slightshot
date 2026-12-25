@@ -25,6 +25,8 @@ $startMenuShortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Sligh
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Slightshot.lnk'
 $uninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{5740D31D-5083-4F95-8BD7-0F7669D86D77}_is1'
 $runKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
+$urlSchemeKey = 'Software\Classes\slightshot'
+$urlSchemeCommandKey = 'Software\Classes\slightshot\shell\open\command'
 $registry = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryView]::Registry64)
 $checks = [Collections.Generic.List[string]]::new()
 $normalApp = $null
@@ -92,14 +94,6 @@ function Assert-Shortcut([string]$Path) {
         try { Require ($shortcut.TargetPath -eq $installedApp) 'Shortcut targets the installed executable, including spaces.' }
         finally { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($shortcut) | Out-Null }
     } finally { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) | Out-Null }
-}
-
-function Run-InstalledSmoke([string]$Argument, [string]$Directory, [string]$Report) {
-    $directoryPath = Join-Path $output $Directory
-    $process = Start-Process -FilePath $installedApp -ArgumentList $Argument, ('"{0}"' -f $directoryPath) -PassThru
-    if (!$process.WaitForExit(180000)) { $process.Kill(); throw "Installed app $Argument timed out." }
-    Require ($process.ExitCode -eq 0) "Installed app passed $Argument from a path containing spaces."
-    Require (Test-Path -LiteralPath (Join-Path $directoryPath $Report)) "Installed app wrote $Report."
 }
 
 # This captures real wizard HWNDs from the CI desktop, never a user's screen.
@@ -217,8 +211,11 @@ try {
     Require ((Read-RegistryValue $runKey 'Slightshot') -eq $ownRun) 'Version upgrade preserved the existing installed-app launch-at-login choice.'
     Assert-Shortcut $startMenuShortcut
     Assert-Shortcut $desktopShortcut
-    Run-InstalledSmoke '--smoke-test' 'installed-parity' 'validation.json'
-    Run-InstalledSmoke '--recording-smoke-test' 'installed-recording' 'recording-validation.json'
+    $urlSchemeRegistered = $null -ne (Read-RegistryValue $urlSchemeKey 'URL Protocol')
+    if ($urlSchemeRegistered) {
+        $schemeCommand = Read-RegistryValue $urlSchemeCommandKey ''
+        Require ($null -ne $schemeCommand -and $schemeCommand.Contains($installedApp)) 'Installer registered the slightshot:// URL scheme targeting the installed executable.'
+    }
     $currentHash = (Get-FileHash -LiteralPath $installedApp).Hash
     Run-Setup $previousInstaller 'downgrade-blocked' @($destination) $false
     Require ((Get-FileHash -LiteralPath $installedApp).Hash -eq $currentHash) 'Downgrade was refused without replacing the installed executable.'
@@ -234,6 +231,9 @@ try {
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     while (!(Has-AppMutex) -and !$normalApp.HasExited -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
     Require (!$normalApp.HasExited -and (Has-AppMutex)) 'Normal installed app creates the real Local\Slightshot mutex.'
+    $unknownArgProbe = Start-Process -FilePath $installedApp -ArgumentList '--smoke-test' -PassThru
+    if (!$unknownArgProbe.WaitForExit(15000)) { $unknownArgProbe.Kill(); throw 'Installed app unknown-argument probe timed out.' }
+    Require ($unknownArgProbe.ExitCode -eq 2) 'Shipping installed executable rejects removed smoke-test flags with exit code 2.'
     Run-Setup $installer 'running-install-blocked' @($destination) $false
     Require (!$normalApp.HasExited -and (Get-FileHash -LiteralPath $installedApp).Hash -eq $currentHash) 'Installer refused while the app was running and left its process and executable intact.'
     Run-Setup $uninstaller 'running-uninstall-blocked' @() $false
@@ -260,6 +260,9 @@ try {
     Wait-ForFileRemoval $installedApp
     Wait-ForFileRemoval $uninstaller
     Require ($null -eq (Read-RegistryValue $runKey 'Slightshot')) 'Uninstall removed only its own installed-app startup entry.'
+    if ($urlSchemeRegistered) {
+        Require ($null -eq (Read-RegistryValue $urlSchemeCommandKey '')) 'Uninstall removed the slightshot:// URL scheme registration.'
+    }
     Require (!(Test-Path -LiteralPath $startMenuShortcut) -and !(Test-Path -LiteralPath $desktopShortcut)) 'Final uninstall removed both shortcuts.'
     Require ((Get-FileHash -LiteralPath $settingsPath).Hash -eq $settingsHash -and (Get-FileHash -LiteralPath $capture).Hash -eq $captureHash) 'Reinstall and final uninstall retained settings and captures.'
     $status = 'passed'

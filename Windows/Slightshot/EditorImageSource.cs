@@ -28,21 +28,26 @@ internal static class ClipboardImage
 {
     public static BitmapSource? Read()
     {
-        var data = System.Windows.Clipboard.GetDataObject();
+        var data = ClipboardHelper.GetDataObjectWithRetry();
         if (data == null) return null;
         // PNG carries original pixels and alpha even when the Bitmap clipboard
         // representation is an opaque, DPI-adjusted fallback. Never read file drops.
         foreach (string format in new[] { "PNG", DataFormats.Tiff })
         {
             if (!data.GetDataPresent(format, false)) continue;
-            using var bytes = data.GetData(format, false) switch
+            object? raw = data.GetData(format, false);
+            byte[]? rawBytes = null;
+            if (raw is MemoryStream sourceStream)
             {
-                MemoryStream stream => new MemoryStream(stream.ToArray()),
-                byte[] array => new MemoryStream(array),
-                _ => null
-            };
-            if (bytes != null)
+                using (sourceStream) rawBytes = sourceStream.ToArray();
+            }
+            else if (raw is byte[] array)
             {
+                rawBytes = array;
+            }
+            if (rawBytes != null)
+            {
+                using var bytes = new MemoryStream(rawBytes, writable: false);
                 try
                 {
                     var image = BitmapDecoder.Create(bytes, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];

@@ -13,7 +13,7 @@ cask "slightshot" do
   end
 
   depends_on arch: :arm64
-  depends_on macos: :golden_gate
+  depends_on macos: ">= :sequoia"
 
   app "Slightshot.app"
 
@@ -21,6 +21,8 @@ cask "slightshot" do
 
   zap trash: [
     "~/Library/Caches/com.jmpijll.slightshot",
+    "~/Library/HTTPStorages/com.jmpijll.slightshot",
     "~/Library/Preferences/com.jmpijll.slightshot.plist",
+    "~/Library/Saved Application State/com.jmpijll.slightshot.savedState",
   ]
 end

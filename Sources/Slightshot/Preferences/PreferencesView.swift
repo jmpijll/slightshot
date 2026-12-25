@@ -14,7 +14,7 @@ struct PreferencesView: View {
                 .tabItem { Label("Capture", systemImage: "viewfinder") }
         }
         .padding(.top, 8)
-        .frame(width: 540, height: 580)
+        .frame(width: 560, height: 620)
     }
 }
 
@@ -23,6 +23,8 @@ struct PreferencesView: View {
 private struct GeneralTab: View {
     @Bindable private var settings = Settings.shared
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
+    @State private var screenRecordingGranted = ScreenRecordingPermission.isGranted
+    @State private var autoCheckUpdates = UpdaterController.shared.automaticallyChecksForUpdates
     @State private var notificationsDenied = false
     @State private var requestingNotifications = false
 
@@ -32,6 +34,12 @@ private struct GeneralTab: View {
                 Toggle("Launch Slightshot at login", isOn: $launchAtLogin)
                     .disabled(!LaunchAtLogin.isAvailable)
                     .onChange(of: launchAtLogin) { _, newValue in LaunchAtLogin.set(newValue) }
+
+                Toggle("Automatically check for updates", isOn: $autoCheckUpdates)
+                    .disabled(!UpdaterController.shared.canCheckForUpdates)
+                    .onChange(of: autoCheckUpdates) { _, newValue in
+                        UpdaterController.shared.automaticallyChecksForUpdates = newValue
+                    }
 
                 Toggle("Play a shutter sound", isOn: $settings.playSound)
                 Toggle("Show a notification after saving", isOn: $settings.showNotification)
@@ -55,6 +63,7 @@ private struct GeneralTab: View {
             }
             .task { await refreshNotificationsDenied() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                screenRecordingGranted = ScreenRecordingPermission.isGranted
                 Task { await refreshNotificationsDenied() }
             }
 
@@ -65,7 +74,7 @@ private struct GeneralTab: View {
                     }
                 }
             } footer: {
-                Text("Double-click inside the selection to use this action.")
+                Text("Double-click inside the selection (when no drawing tool is active) to use this action.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -73,12 +82,12 @@ private struct GeneralTab: View {
             Section {
                 LabeledContent("Screen Recording") {
                     HStack(spacing: 8) {
-                        Image(nsImage: (ScreenRecordingPermission.isGranted ? ProductIcon.check : .warning)
-                            .image(accessibilityDescription: ScreenRecordingPermission.isGranted
+                        Image(nsImage: (screenRecordingGranted ? ProductIcon.check : .warning)
+                            .image(accessibilityDescription: screenRecordingGranted
                                    ? "Screen recording granted" : "Screen recording not granted"))
-                            .foregroundStyle(ScreenRecordingPermission.isGranted ? .green : .orange)
-                        Text(ScreenRecordingPermission.isGranted ? "Granted" : "Not granted")
-                        if !ScreenRecordingPermission.isGranted {
+                            .foregroundStyle(screenRecordingGranted ? .green : .orange)
+                        Text(screenRecordingGranted ? "Granted" : "Not granted")
+                        if !screenRecordingGranted {
                             Button("Open Settings…") { ScreenRecordingPermission.presentDeniedAlert() }
                         }
                     }
@@ -179,18 +188,21 @@ private struct ShortcutsTab: View {
     }
 
     private static let overlayShortcuts: [(String, String)] = [
+        ("Space", "Snap selection to hovered window"),
+        ("C", "Copy pixel #HEX colour"),
         ("⌘A", "Select the whole screen"),
         ("⌘C", "Copy to clipboard"),
-        ("⌘S", "Save to file"),
-        ("⇧⌘S", "Save as…"),
+        ("⌘S / ⇧⌘S", "Save / Save as…"),
+        ("⇧⌘P", "Pin screenshot on top"),
+        ("⇧⌘T", "Copy text (OCR)"),
         ("⌘P", "Print"),
-        ("⌘Z", "Undo the last annotation"),
-        ("⌘⇧Z", "Redo the last undone annotation"),
-        ("↩", "Confirm"),
-        ("⎋", "Cancel"),
-        ("⇧drag", "Constrain to a square or 45°"),
+        ("⌘Z / ⇧⌘Z", "Undo / Redo"),
+        ("⌫", "Delete selected annotation"),
+        ("V P L A R O H M T B X N", "Switch annotation tools"),
+        ("↩ / ⎋", "Confirm / Cancel"),
+        ("⇧drag", "Constrain to a square, circle or 45°"),
         ("⌘drag", "Select and copy in one motion"),
-        ("↑↓←→", "Nudge the selection by one pixel"),
+        ("↑↓←→", "Nudge the selection by one point"),
     ]
 }
 
@@ -200,6 +212,7 @@ private extension HotKeyAction {
         case .captureArea: \.captureAreaHotKey
         case .saveFullScreen: \.saveFullScreenHotKey
         case .copyFullScreen: \.copyFullScreenHotKey
+        case .delayedCapture: \.delayedCaptureHotKey
         }
     }
 }
@@ -266,7 +279,7 @@ private struct OutputTab: View {
     }
 }
 
-// MARK: - Capture appearance
+// MARK: - Capture appearance & recording
 
 private struct AppearanceTab: View {
     @Bindable private var settings = Settings.shared
@@ -291,6 +304,18 @@ private struct AppearanceTab: View {
             Section("Capture") {
                 Toggle("Capture at full Retina resolution", isOn: $settings.retinaScale)
                 Toggle("Include the mouse pointer", isOn: $settings.captureCursor)
+                Picker("Delayed capture countdown", selection: $settings.delayedCaptureSeconds) {
+                    Text("3 seconds").tag(3)
+                    Text("5 seconds").tag(5)
+                    Text("10 seconds").tag(10)
+                }
+            }
+
+            Section("Screen Recording") {
+                Toggle("Record microphone audio", isOn: $settings.recordMicrophone)
+                Toggle("Record system audio", isOn: $settings.recordSystemAudio)
+                Toggle("Record at 60 fps", isOn: $settings.record60FPS)
+                Toggle("Highlight mouse clicks", isOn: $settings.highlightClicks)
             }
 
             Section("Annotations") {

@@ -31,9 +31,25 @@ internal sealed class GdiRecordingCapture : IDisposable
         finally { if (screen != IntPtr.Zero) RecordingNative.ReleaseDC(IntPtr.Zero, screen); }
     }
 
+    /// Captures directly from the reusable DIB pointer into NV12 without a 33 MB
+    /// intermediate Marshal.Copy or 8.3M-iteration alpha fixup loop.
+    internal unsafe void CaptureToNv12(Span<byte> nv12)
+    {
+        CaptureIntoDib();
+        var span = new ReadOnlySpan<byte>((void*)pixels, checked(width * height * 4));
+        BgraToNv12.Convert(span, nv12, width, height);
+    }
+
     internal void Capture(byte[] bytes)
     {
         if (bytes.Length != checked(width * height * 4)) throw new ArgumentException("The recording buffer has an unexpected size.", nameof(bytes));
+        CaptureIntoDib();
+        Marshal.Copy(pixels, bytes, 0, bytes.Length);
+        for (int index = 3; index < bytes.Length; index += 4) bytes[index] = 255;
+    }
+
+    private void CaptureIntoDib()
+    {
         bool connected = false;
         NativeMethods.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr monitor, IntPtr dc, ref NativeMethods.NativeRect bounds, IntPtr data) =>
         {
@@ -41,9 +57,11 @@ internal sealed class GdiRecordingCapture : IDisposable
             return true;
         }, IntPtr.Zero);
         if (!connected) throw new InvalidOperationException("The selected display is no longer available.");
-        RecordingWindowExclusion.ExcludeOwnWindows();
         // A screen DC must be released by the thread that acquired it. Media
         // callbacks can change worker threads, so only the memory DIB persists.
+        // Note: WDA_EXCLUDEFROMCAPTURE is applied safely on the UI thread when
+        // Slightshot creates its own recording windows — never cross-thread at 30 Hz
+        // across tooltip/layered windows where SetWindowDisplayAffinity fails with ERROR_INVALID_PARAMETER.
         IntPtr screen = RecordingNative.GetDC(IntPtr.Zero);
         try
         {
@@ -56,9 +74,6 @@ internal sealed class GdiRecordingCapture : IDisposable
         finally { if (screen != IntPtr.Zero) RecordingNative.ReleaseDC(IntPtr.Zero, screen); }
         if (includeCursor) DrawCursor();
         if (!RecordingNative.GdiFlush()) throw new Win32Exception(Marshal.GetLastWin32Error(), "The recording frame could not be completed.");
-        Marshal.Copy(pixels, bytes, 0, bytes.Length);
-        // GDI's reserved alpha is not defined. Video samples must be opaque.
-        for (int index = 3; index < bytes.Length; index += 4) bytes[index] = 255;
     }
 
     private void DrawCursor()
@@ -88,6 +103,10 @@ internal sealed class GdiRecordingCapture : IDisposable
 
 internal static class RecordingWindowExclusion
 {
+    private const int GwlExStyle = -20;
+    private const int WsExLayered = 0x00080000;
+    private const int ErrorInvalidParameter = 87;
+
     internal static void RoundCorners(Window window, double radius)
     {
         IntPtr handle = new WindowInteropHelper(window).Handle;
@@ -95,24 +114,20 @@ internal static class RecordingWindowExclusion
         int diameter = (int)Math.Round(radius * 2 * NativeMethods.GetDpiForWindow(handle) / 96);
         IntPtr region = RecordingNative.CreateRoundRectRgn(0, 0, bounds.Right - bounds.Left + 1, bounds.Bottom - bounds.Top + 1, diameter, diameter);
         if (region == IntPtr.Zero) return;
-        // SetWindowRgn owns the region on success, including later disposal.
         if (RecordingNative.SetWindowRgn(handle, region, true) == 0) NativeMethods.DeleteObject(region);
     }
+
     internal static void Exclude(Window window)
     {
         IntPtr handle = new WindowInteropHelper(window).EnsureHandle();
-        if (!RecordingNative.SetWindowDisplayAffinity(handle, 0x11)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Slightshot could not hide its recording controls from the video.");
-    }
-    internal static void ExcludeOwnWindows()
-    {
-        int error = 0;
-        RecordingNative.EnumWindows((window, _) =>
+        if (handle == IntPtr.Zero) return;
+        if ((RecordingNative.GetWindowLong(handle, GwlExStyle) & WsExLayered) != 0) return;
+        if (!RecordingNative.SetWindowDisplayAffinity(handle, 0x11))
         {
-            RecordingNative.GetWindowThreadProcessId(window, out uint process);
-            if (process == Environment.ProcessId && RecordingNative.IsWindowVisible(window) && !RecordingNative.SetWindowDisplayAffinity(window, 0x11)) error = Marshal.GetLastWin32Error();
-            return true;
-        }, IntPtr.Zero);
-        if (error != 0) throw new Win32Exception(error, "Slightshot could not hide its windows from the recording.");
+            int error = Marshal.GetLastWin32Error();
+            if (error == ErrorInvalidParameter) return;
+            throw new Win32Exception(error, "Slightshot could not hide its recording controls from the video.");
+        }
     }
 }
 
@@ -131,7 +146,7 @@ internal static class RecordingNative
     [DllImport("gdi32.dll", EntryPoint = "GetObjectW")] internal static extern int GetObject(IntPtr value, int size, out Bitmap bitmap);
     [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
     [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool GetWindowDisplayAffinity(IntPtr window, out uint affinity);
-    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool GetWindowRect(IntPtr window, out NativeMethods.NativeRect bounds);
+    [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool GetWindowRect(IntPtr window, out NativeMethods.NativeRect bounds);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] internal static extern int GetWindowLong(IntPtr window, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] internal static extern int SetWindowLong(IntPtr window, int index, int value);
     [DllImport("gdi32.dll", SetLastError = true)] internal static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);

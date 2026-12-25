@@ -1,6 +1,16 @@
 import AppKit
 import AVFoundation
+import os
 import ScreenCaptureKit
+
+/// Options captured at the start of a screen recording session.
+nonisolated struct RecordingOptions: Sendable {
+    var includeCursor: Bool = false
+    var recordMicrophone: Bool = false
+    var recordSystemAudio: Bool = false
+    var record60FPS: Bool = false
+    var exceptingWindowIDs: Set<CGWindowID> = []
+}
 
 /// Owns ScreenCaptureKit and one private temporary directory. Its filter excludes
 /// every Slightshot window, including the live Stop control and timer.
@@ -9,24 +19,25 @@ final class ScreenRecordingSession: NSObject {
     let directory: URL
     let sourceURL: URL
     let size: CGSize
+    let is60FPS: Bool
     var onStarted: (() -> Void)?
     var onFinished: ((Result<URL, Error>) -> Void)?
 
     private var stream: SCStream?
     private var recording: SCRecordingOutput?
     private var result: Result<URL, Error>?
-    private var completion: CheckedContinuation<URL, Error>?
     private var isStopping = false
     private var hasStartedRecording = false
     private var streamError: Error?
     private var recovery: Task<Void, Never>?
     private let lock: FolderLock
 
-    init(display: CapturedDisplay, selection: CGRect) throws {
+    init(display: CapturedDisplay, selection: CGRect, is60FPS: Bool = false) throws {
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(Self.directoryPrefix + UUID().uuidString, isDirectory: true)
         sourceURL = directory.appendingPathComponent("source.mp4")
         size = RecordingQuality.high.dimensions(for: display.pixelRect(for: selection).size)
+        self.is60FPS = is60FPS
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         lock = try FolderLock(directory: directory)
@@ -35,7 +46,7 @@ final class ScreenRecordingSession: NSObject {
 
     var duration: TimeInterval { recording?.recordedDuration.seconds ?? 0 }
 
-    func start(displayID: CGDirectDisplayID, selection: CGRect, includeCursor: Bool) async throws {
+    func start(displayID: CGDirectDisplayID, selection: CGRect, options: RecordingOptions) async throws {
         guard ScreenRecordingPermission.isGranted else { throw CaptureError.permissionDenied }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
@@ -43,18 +54,21 @@ final class ScreenRecordingSession: NSObject {
         }
         try Task.checkCancellation()
         let ownApps = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
-        let filter = SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
+        let excepted = options.exceptingWindowIDs.isEmpty
+            ? []
+            : content.windows.filter { options.exceptingWindowIDs.contains($0.windowID) }
+        let filter = SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: excepted)
         let configuration = SCStreamConfiguration()
         // sourceRect uses display points with its origin at the top-left, exactly
         // the same coordinates as the region-selection overlay.
         configuration.sourceRect = selection
         configuration.width = Int(size.width)
         configuration.height = Int(size.height)
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
-        configuration.queueDepth = 5
-        configuration.showsCursor = includeCursor
-        configuration.capturesAudio = false
-        configuration.captureMicrophone = false
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: options.record60FPS ? 60 : 30)
+        configuration.queueDepth = options.record60FPS ? 8 : 5
+        configuration.showsCursor = options.includeCursor
+        configuration.capturesAudio = options.recordSystemAudio
+        configuration.captureMicrophone = options.recordMicrophone
         configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         configuration.colorSpaceName = CGColorSpace.sRGB
         configuration.scalesToFit = true
@@ -82,11 +96,6 @@ final class ScreenRecordingSession: NSObject {
         }
     }
 
-    func waitUntilFinished() async throws -> URL {
-        if let result { return try result.get() }
-        return try await withCheckedThrowingContinuation { completion = $0 }
-    }
-
     /// Also covers startup failures, before ScreenCaptureKit can notify its delegate.
     func failed(_ error: Error) { finish(.failure(error)) }
 
@@ -108,20 +117,30 @@ final class ScreenRecordingSession: NSObject {
     func recordingDidFail(_ error: Error) { finish(.failure(streamError ?? error)) }
 
     /// ScreenCaptureKit can report a stopped stream before its recording output
-    /// finalises the movie, so a started recording waits for that verdict. No
-    /// timer fails it: if the output never reports, a movie that has become
-    /// playable is accepted instead.
-    func streamDidStop(with error: Error, recheckEvery interval: Duration = .seconds(2)) {
+    /// finalises the movie, so a started recording waits briefly for that verdict
+    /// or a playable file. Bounded by `timeout` (default 10 s / 5 checks at 2 s)
+    /// so an empty or stalled output never hangs forever.
+    func streamDidStop(
+        with error: Error,
+        recheckEvery interval: Duration = .seconds(2),
+        timeout: Duration = .seconds(10)
+    ) {
         guard hasStartedRecording else { return finish(.failure(error)) }
         guard streamError == nil else { return }
         streamError = error
         isStopping = true
+        let deadline = ContinuousClock.now + timeout
         recovery = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: interval)
                 guard let session = self, session.result == nil else { return }
                 if await session.playableDuration() != nil, session.result == nil {
                     session.finish(.success(session.sourceURL))
+                    return
+                }
+                if ContinuousClock.now >= deadline, session.result == nil {
+                    session.finish(.failure(error))
+                    return
                 }
             }
         }
@@ -131,8 +150,6 @@ final class ScreenRecordingSession: NSObject {
         guard self.result == nil else { return }
         self.result = result
         recovery?.cancel()
-        completion?.resume(with: result)
-        completion = nil
         onFinished?(result)
     }
 }
@@ -195,21 +212,26 @@ extension ScreenRecordingSession {
 
 /// An exclusive `flock` on a marker file inside a temporary folder. The kernel
 /// drops it when the owning process exits, so a held lock proves the folder is live.
-nonisolated final class FolderLock: @unchecked Sendable {
+nonisolated final class FolderLock: Sendable {
     static let filename = ".slightshot-lock"
-    private var descriptor: Int32
+    private let descriptorLock: OSAllocatedUnfairLock<Int32>
 
     /// Throws when another process already holds the folder.
     init(directory: URL) throws {
         let path = directory.appendingPathComponent(Self.filename).path
-        descriptor = open(path, O_RDWR | O_CREAT | O_EXLOCK | O_NONBLOCK | O_CLOEXEC, 0o600)
-        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let fd = open(path, O_RDWR | O_CREAT | O_EXLOCK | O_NONBLOCK | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        descriptorLock = OSAllocatedUnfairLock(initialState: fd)
     }
 
     func release() {
-        guard descriptor >= 0 else { return }
-        close(descriptor)
-        descriptor = -1
+        let fd: Int32 = descriptorLock.withLock { current in
+            let previous = current
+            current = -1
+            return previous
+        }
+        guard fd >= 0 else { return }
+        close(fd)
     }
 
     deinit { release() }

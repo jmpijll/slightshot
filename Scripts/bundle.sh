@@ -50,7 +50,12 @@ cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$ROOT/Resources/MenuBarTemplate.png" "$APP/Contents/Resources/MenuBarTemplate.png"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
-SPARKLE_SRC="$(find "$ROOT/.build" -type d -name Sparkle.framework -path '*xcframework*' | head -n 1)"
+SPARKLE_PREFERRED="$ROOT/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+if [[ -d "$SPARKLE_PREFERRED" ]]; then
+  SPARKLE_SRC="$SPARKLE_PREFERRED"
+else
+  SPARKLE_SRC="$(find "$ROOT/.build" -type d -name Sparkle.framework -path '*xcframework/macos-*' | LC_ALL=C sort | head -n 1)"
+fi
 [[ -n "$SPARKLE_SRC" ]] || { echo "error: Sparkle.framework not found in .build"; exit 1; }
 cp -R "$SPARKLE_SRC" "$APP/Contents/Frameworks/Sparkle.framework"
 # Headers are dead weight in a shipping bundle and only slow signing down.
@@ -88,7 +93,7 @@ cat > "$PLIST" <<PLISTEOF
     </dict>
   </array>
   <key>LSApplicationCategoryType</key>          <string>public.app-category.productivity</string>
-  <key>LSMinimumSystemVersion</key>             <string>27.0</string>
+  <key>LSMinimumSystemVersion</key>             <string>15.0</string>
   <key>LSUIElement</key>                        <true/>
   <key>NSHighResolutionCapable</key>            <true/>
   <key>NSPrincipalClass</key>                   <string>NSApplication</string>

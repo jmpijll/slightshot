@@ -36,7 +36,6 @@ nonisolated extension CGRect {
 }
 
 nonisolated extension CGPoint {
-    func offsetBy(dx: CGFloat, dy: CGFloat) -> CGPoint { CGPoint(x: x + dx, y: y + dy) }
     func distance(to other: CGPoint) -> CGFloat { hypot(x - other.x, y - other.y) }
 }
 

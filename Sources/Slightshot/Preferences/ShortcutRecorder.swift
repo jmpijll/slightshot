@@ -11,8 +11,7 @@ final class ShortcutRecorderView: NSView {
     var onClear: (() -> Void)?
 
     private var recording = false { didSet { needsDisplay = true } }
-    private var monitor: Any?
-    private var resignObserver: NSObjectProtocol?
+    private let tokens = RecorderMonitorTokens()
 
     init(combo: KeyCombo) {
         self.combo = combo
@@ -37,18 +36,19 @@ final class ShortcutRecorderView: NSView {
         window?.makeFirstResponder(self)
         recording = true
         HotKeyCenter.shared.setSuspended(true)
-        resignObserver = NotificationCenter.default.addObserver(
+        let resignObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification, object: window, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.stopRecording() }
         }
         // A local monitor beats `keyDown`, which never sees ⌘-combinations that
         // the main menu would otherwise swallow.
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             guard let self, self.recording else { return event }
             if event.type == .keyDown { self.handleKeyDown(event) }
             return nil
         }
+        tokens.store(monitor: monitor, resignObserver: resignObserver)
     }
 
     func handleKeyDown(_ event: NSEvent) {
@@ -74,11 +74,15 @@ final class ShortcutRecorderView: NSView {
     private func stopRecording() {
         guard recording else { return }
         recording = false
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
-        resignObserver = nil
+        let snapshot = tokens.take()
+        if let monitor = snapshot.monitor { NSEvent.removeMonitor(monitor) }
+        if let resignObserver = snapshot.resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         HotKeyCenter.shared.setSuspended(false)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { stopRecording() }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     override func resignFirstResponder() -> Bool {
@@ -86,8 +90,24 @@ final class ShortcutRecorderView: NSView {
         return true
     }
 
-    isolated deinit {
-        stopRecording()
+    nonisolated deinit {
+        let snapshot = tokens.take()
+        if let resignObserver = snapshot.resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        if snapshot.monitor != nil || snapshot.wasActive {
+            let box = UncheckedBox(snapshot.monitor)
+            let wasActive = snapshot.wasActive
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if let m = box.value { NSEvent.removeMonitor(m) }
+                    if wasActive { HotKeyCenter.shared.setSuspended(false) }
+                }
+            }
+        }
+    }
+
+    nonisolated private struct UncheckedBox: @unchecked Sendable {
+        let value: Any?
+        init(_ value: Any?) { self.value = value }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -127,5 +147,36 @@ struct ShortcutRecorder: NSViewRepresentable {
         view.onRecord = onRecord
         view.onClear = onClear
         if view.combo != combo { view.combo = combo }
+    }
+}
+
+nonisolated private struct RecorderMonitorSnapshot: @unchecked Sendable {
+    let monitor: Any?
+    let resignObserver: NSObjectProtocol?
+    let wasActive: Bool
+}
+
+nonisolated private final class RecorderMonitorTokens: @unchecked Sendable {
+    private let lock = NSLock()
+    private var monitor: Any?
+    private var resignObserver: NSObjectProtocol?
+    private var active = false
+
+    func store(monitor: Any?, resignObserver: NSObjectProtocol?) {
+        lock.withLock {
+            self.monitor = monitor
+            self.resignObserver = resignObserver
+            self.active = true
+        }
+    }
+
+    func take() -> RecorderMonitorSnapshot {
+        lock.withLock {
+            let result = RecorderMonitorSnapshot(monitor: monitor, resignObserver: resignObserver, wasActive: active)
+            monitor = nil
+            resignObserver = nil
+            active = false
+            return result
+        }
     }
 }

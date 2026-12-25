@@ -5,6 +5,10 @@
 import AppKit
 import Foundation
 
+let repoRoot = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()
+    .deletingLastPathComponent()
+
 let outputPath = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "AppIcon.iconset"
 let outputURL = URL(fileURLWithPath: outputPath)
 try? FileManager.default.createDirectory(at: outputURL, withIntermediateDirectories: true)
@@ -87,32 +91,5 @@ for variant in variants {
 }
 print("Wrote \(variants.count) images to \(outputURL.path)")
 
-try writePNG(side: 1024, to: URL(fileURLWithPath: "docs/icon.png"))
-try writePNG(side: 36, to: URL(fileURLWithPath: "Resources/MenuBarTemplate.png"), template: true)
-
-func svgPath(_ lines: [[CGPoint]]) -> String {
-    lines.map { points in
-        points.enumerated().map { index, point in
-            "\(index == 0 ? "M" : "L")\(Int(point.x)) \(Int(point.y))"
-        }.joined(separator: " ")
-    }.joined(separator: " ")
-}
-let mark = """
-<g fill="none" stroke-width="58" stroke-linecap="round" stroke-linejoin="round">
-  <path d="\(svgPath(corners))" stroke="#f0f2e8"/>
-  <path d="\(svgPath(arrow))" stroke="#f5a67d"/>
-</g>
-"""
-let hero = """
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="480" viewBox="0 0 1440 480" role="img" aria-label="Slightshot. A screenshot with your point on it.">
-<defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#1a302b"/><stop offset="1" stop-color="#3b5c52"/></linearGradient></defs>
-<rect width="1440" height="480" rx="28" fill="url(#bg)"/>
-<g transform="translate(790 -85) scale(.7)">\(mark)</g>
-<g font-family="Inter,Segoe UI,Arial,sans-serif">
-<text x="80" y="113" fill="#f0f2e8" font-size="35" font-weight="600" letter-spacing="-1">Slightshot</text>
-<text x="80" y="240" fill="#f0f2e8" font-size="64" font-weight="600" letter-spacing="-2">A screenshot with</text>
-<text x="80" y="316" fill="#f5a67d" font-size="64" letter-spacing="-2">your point on it.</text>
-<text x="84" y="410" fill="#b8ccc4" font-size="15" letter-spacing="2.5">MACOS &amp; WINDOWS / OPEN SOURCE</text>
-</g></svg>
-"""
-try hero.write(toFile: "docs/hero.svg", atomically: true, encoding: .utf8)
+try writePNG(side: 256, to: repoRoot.appendingPathComponent("docs/icon.png"))
+try writePNG(side: 36, to: repoRoot.appendingPathComponent("Resources/MenuBarTemplate.png"), template: true)

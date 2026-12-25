@@ -9,6 +9,21 @@ protocol OverlayPresentation {
     func close()
 }
 
+/// Checks whether any non-overlay Slightshot window (Settings, Video Editor,
+/// Clipboard Editor, Pinned screenshots) is visible before hiding the app.
+@MainActor
+enum AppWindowVisibility {
+    static func hasOtherVisibleWindows(excluding excluded: Set<ObjectIdentifier> = []) -> Bool {
+        if PinnedWindowManager.shared.hasVisibleWindows { return true }
+        return NSApp.windows.contains { window in
+            guard window.isVisible, !excluded.contains(ObjectIdentifier(window)) else { return false }
+            if window is OverlayWindow { return false }
+            // Exclude status bar private windows (zero/system level without title or content).
+            return window.level == .normal || window.level == .floating
+        }
+    }
+}
+
 final class OverlayWindows: OverlayPresentation {
     private var windows: [OverlayWindow] = []
     private var didEscalateActivationPolicy = false
@@ -46,6 +61,7 @@ final class OverlayWindows: OverlayPresentation {
     }
 
     func close() {
+        let closing = Set(windows.map(ObjectIdentifier.init))
         for window in windows {
             window.orderOut(nil)
             window.contentView = nil
@@ -53,10 +69,13 @@ final class OverlayWindows: OverlayPresentation {
         }
         windows.removeAll()
         NSCursor.arrow.set()
+        let otherVisible = AppWindowVisibility.hasOtherVisibleWindows(excluding: closing)
         if didEscalateActivationPolicy {
             didEscalateActivationPolicy = false
-            NSApp.setActivationPolicy(.accessory)
+            if !otherVisible { NSApp.setActivationPolicy(.accessory) }
         }
-        NSApp.hide(nil)
+        if !otherVisible {
+            NSApp.hide(nil)
+        }
     }
 }

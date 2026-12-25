@@ -1,53 +1,81 @@
 import AppKit
 import UniformTypeIdentifiers
-import UserNotifications
 
-/// Everything that happens *after* a capture: clipboard, disk, printer.
+/// Everything that happens *after* a capture: clipboard, disk, printer, and pin.
 enum OutputService {
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH.mm.ss"
+        return formatter
+    }()
+
+    /// Retains the most recent lazy TIFF provider while it owns the pasteboard.
+    private static var lastPasteboardProvider: LazyTIFFDataProvider?
+
     /// Returns false when the user cancels or an output operation fails.
     static func perform(_ action: CaptureAction, image: CGImage) -> Bool {
+        perform(action, image: image, scale: 1)
+    }
+
+    static func perform(_ action: CaptureAction, image: CGImage, scale: CGFloat) -> Bool {
         switch action {
         case .copy:
-            copyToClipboard(image)
+            copyToClipboard(image, scale: scale)
             playShutter()
             return true
         case .save:
-            guard save(image) != nil else { return false }
+            guard save(image, scale: scale) != nil else { return false }
             playShutter()
             return true
         case .saveAs:
-            return saveAs(image) != nil
+            return saveAs(image, scale: scale) != nil
         case .print:
-            return print(image)
+            return print(image, scale: scale)
+        case .pin:
+            PinnedWindowManager.shared.pin(image: image, scale: scale)
+            playShutter()
+            return true
         }
     }
 
     // MARK: - Clipboard
 
-    static func copyToClipboard(_ image: CGImage, to pasteboard: NSPasteboard = .general) {
-        let rep = NSBitmapImageRep(cgImage: image)
+    /// Places PNG on the pasteboard immediately and provides TIFF lazily only
+    /// if a receiving application requests it.
+    static func copyToClipboard(_ image: CGImage, scale: CGFloat = 1, to pasteboard: NSPasteboard = .general) {
         pasteboard.clearContents()
 
         let item = NSPasteboardItem()
-        if let png = rep.representation(using: .png, properties: [:]) {
+        if let png = Renderer.encode(image, as: .png, quality: 1, scale: scale) {
             item.setData(png, forType: .png)
         }
-        if let tiff = rep.representation(using: .tiff, properties: [:]) {
-            item.setData(tiff, forType: .tiff)
-        }
+        let provider = LazyTIFFDataProvider(image: image, scale: scale)
+        item.setDataProvider(provider, forTypes: [.tiff])
+        lastPasteboardProvider = provider
         pasteboard.writeObjects([item])
     }
 
-    static func copyToClipboard(text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+    static func copyToClipboard(text: String, to pasteboard: NSPasteboard = .general) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    static func copyFileToClipboard(_ url: URL, to pasteboard: NSPasteboard = .general) {
+        pasteboard.clearContents()
+        pasteboard.writeObjects([url as NSURL])
     }
 
     // MARK: - Saving
 
     /// Writes straight to the configured folder without prompting.
     @discardableResult
-    static func save(_ image: CGImage) -> URL? {
+    static func save(_ image: CGImage, scale: CGFloat = 1) -> URL? {
         let settings = Settings.shared
         let directory = settings.saveDirectory
         do {
@@ -59,14 +87,18 @@ enum OutputService {
 
         let url = uniqueURL(in: directory, base: filename(size: CGSize(width: image.width, height: image.height)),
                             ext: settings.imageFormat.fileExtension)
-        return write(image, to: url)
+        return write(image, scale: scale, to: url)
     }
 
     /// Shows a standard save panel, starting in the configured folder.
     @discardableResult
-    static func saveAs(_ image: CGImage, chooseURL: @MainActor (CGImage) -> URL? = runSavePanel) -> URL? {
+    static func saveAs(
+        _ image: CGImage,
+        scale: CGFloat = 1,
+        chooseURL: @MainActor (CGImage) -> URL? = runSavePanel
+    ) -> URL? {
         guard let url = chooseURL(image) else { return nil }
-        return write(image, to: url)
+        return write(image, scale: scale, to: url)
     }
 
     private static func runSavePanel(for image: CGImage) -> URL? {
@@ -86,9 +118,11 @@ enum OutputService {
     }
 
     /// Save and Save As both end here, so each successful save copies and notifies once.
-    static func write(_ image: CGImage, to url: URL, pasteboard: NSPasteboard = .general) -> URL? {
+    static func write(_ image: CGImage, scale: CGFloat = 1, to url: URL,
+                      pasteboard: NSPasteboard = .general) -> URL? {
         let settings = Settings.shared
-        guard let data = Renderer.encode(image, as: settings.imageFormat, quality: settings.jpegQuality) else {
+        guard let data = Renderer.encode(image, as: settings.imageFormat,
+                                         quality: settings.jpegQuality, scale: scale) else {
             presentError("Slightshot could not encode the image.")
             return nil
         }
@@ -99,7 +133,7 @@ enum OutputService {
             return nil
         }
 
-        if settings.copyAfterSave { copyToClipboard(image, to: pasteboard) }
+        if settings.copyAfterSave { copyToClipboard(image, scale: scale, to: pasteboard) }
         if settings.showNotification {
             SaveNotification.post(savedFile: url, image: image, copied: settings.copyAfterSave)
         }
@@ -109,13 +143,16 @@ enum OutputService {
     // MARK: - Printing
 
     @discardableResult
-    static func print(_ image: CGImage) -> Bool {
-        let nsImage = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
-        let view = NSImageView(frame: NSRect(origin: .zero, size: nsImage.size))
+    static func print(_ image: CGImage, scale: CGFloat = 1) -> Bool {
+        let effectiveScale = scale.isFinite && scale > 0 ? scale : 1
+        let pointSize = NSSize(width: CGFloat(image.width) / effectiveScale,
+                               height: CGFloat(image.height) / effectiveScale)
+        let nsImage = NSImage(cgImage: image, size: pointSize)
+        let view = NSImageView(frame: NSRect(origin: .zero, size: pointSize))
         view.image = nsImage
         view.imageScaling = .scaleProportionallyUpOrDown
 
-        let info = NSPrintInfo.shared
+        let info = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo()
         info.horizontalPagination = .fit
         info.verticalPagination = .fit
         info.isHorizontallyCentered = true
@@ -130,24 +167,39 @@ enum OutputService {
 
     // MARK: - Naming
 
-    static func filename(size: CGSize) -> String {
-        let now = Date()
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = "yyyy-MM-dd"
-        let timeFormatter = DateFormatter()
-        timeFormatter.dateFormat = "HH.mm.ss"
-
-        var name = Settings.shared.filenameTemplate
+    static func filename(size: CGSize, template: String? = nil, date: Date = Date()) -> String {
+        var name = template ?? Settings.shared.filenameTemplate
         if name.trimmingCharacters(in: .whitespaces).isEmpty { name = "Screenshot {date} at {time}" }
         let replacements = [
-            "{date}": dateFormatter.string(from: now),
-            "{time}": timeFormatter.string(from: now),
-            "{timestamp}": String(Int(now.timeIntervalSince1970)),
+            "{date}": dateFormatter.string(from: date),
+            "{time}": timeFormatter.string(from: date),
+            "{timestamp}": String(Int(date.timeIntervalSince1970)),
             "{width}": String(Int(size.width)),
             "{height}": String(Int(size.height)),
         ]
         for (token, value) in replacements { name = name.replacingOccurrences(of: token, with: value) }
-        return name.replacingOccurrences(of: "/", with: "-")
+        return sanitizeFilename(name)
+    }
+
+    /// Removes path separators, HFS colons, parent-directory traversals, and
+    /// leading dots so filenames are always safe on APFS/HFS+.
+    static func sanitizeFilename(_ raw: String) -> String {
+        var name = raw
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .replacingOccurrences(of: "\0", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        while name.hasPrefix(".") {
+            name.removeFirst()
+        }
+        while name.contains("..") {
+            name = name.replacingOccurrences(of: "..", with: "-")
+        }
+        name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        while name.hasPrefix(".") {
+            name.removeFirst()
+        }
+        return name.isEmpty ? "Screenshot" : name
     }
 
     private static func uniqueURL(in directory: URL, base: String, ext: String) -> URL {
@@ -186,93 +238,20 @@ enum OutputService {
     }
 }
 
-/// The "Show a notification after saving" setting.
-enum SaveNotification {
-    /// macOS moves an attachment file into its own store when the notification is added,
-    /// so the notification carries a thumbnail copy and never the saved file itself.
-    static let attachmentDirectory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("SaveNotificationAttachments", isDirectory: true)
-    static let thumbnailMaxPixels = 640
+private final class LazyTIFFDataProvider: NSObject, NSPasteboardItemDataProvider {
+    private let image: CGImage
+    private let scale: CGFloat
 
-    /// Notification Center needs an app bundle; an unbundled `swift run` binary has none.
-    private static var center: UNUserNotificationCenter? {
-        Bundle.main.bundleIdentifier == nil ? nil : .current()
+    init(image: CGImage, scale: CGFloat) {
+        self.image = image
+        self.scale = scale
     }
 
-    static var settingsURL: URL {
-        let id = Bundle.main.bundleIdentifier.map { "?id=\($0)" } ?? ""
-        return URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension\(id)")!
-    }
-
-    /// Tests replace this to count requests instead of showing them.
-    static var deliver: @MainActor (UNNotificationRequest) -> Void = add
-
-    static func post(savedFile: URL, image: CGImage, copied: Bool) {
-        let content = content(savedFile: savedFile, image: image, copied: copied)
-        deliver(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-    }
-
-    private static func add(_ request: UNNotificationRequest) {
-        Task {
-            do {
-                try await center?.add(request)
-            } catch {
-                Log.output.error("Save notification failed: \(error.localizedDescription, privacy: .public)")
-            }
-            // Normally already moved into the notification store; this removes a copy it rejected.
-            for attachment in request.content.attachments { try? FileManager.default.removeItem(at: attachment.url) }
-        }
-    }
-
-    static func content(savedFile: URL, image: CGImage, copied: Bool) -> UNMutableNotificationContent {
-        let content = UNMutableNotificationContent()
-        content.title = copied ? "Saved and copied to clipboard" : "Saved"
-        content.body = savedFile.lastPathComponent
-        content.sound = nil
-        if let attachment = thumbnailAttachment(of: image) { content.attachments = [attachment] }
-        return content
-    }
-
-    /// Asks only while undecided; afterwards macOS answers with the stored choice.
-    static func requestAuthorization() async -> Bool {
-        guard let center else { return false }
-        do {
-            return try await center.requestAuthorization(options: [.alert])
-        } catch {
-            Log.app.error("Notification authorisation failed: \(error.localizedDescription, privacy: .public)")
-            return false
-        }
-    }
-
-    static func isDenied() async -> Bool {
-        guard let center else { return false }
-        return await center.notificationSettings().authorizationStatus == .denied
-    }
-
-    private static func thumbnailAttachment(of image: CGImage) -> UNNotificationAttachment? {
-        let scale = min(1, CGFloat(thumbnailMaxPixels) / CGFloat(max(image.width, image.height)))
-        let width = max(1, Int((CGFloat(image.width) * scale).rounded()))
-        let height = max(1, Int((CGFloat(image.height) * scale).rounded()))
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                      bytesPerRow: 0, space: space,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let thumbnail = context.makeImage(),
-              let png = Renderer.encode(thumbnail, as: .png, quality: 1) else { return nil }
-
-        let url = attachmentDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        do {
-            try FileManager.default.createDirectory(at: attachmentDirectory, withIntermediateDirectories: true)
-            try png.write(to: url, options: .atomic)
-            return try UNNotificationAttachment(identifier: url.lastPathComponent, url: url)
-        } catch {
-            try? FileManager.default.removeItem(at: url)
-            Log.output.error("Save notification thumbnail failed: \(error.localizedDescription, privacy: .public)")
-            return nil
-        }
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+                    provideDataForType type: NSPasteboard.PasteboardType) {
+        guard type == .tiff,
+              let tiff = Renderer.encode(image, as: .tiff, quality: 1, scale: scale) else { return }
+        item.setData(tiff, forType: .tiff)
     }
 }
 

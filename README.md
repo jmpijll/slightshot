@@ -19,7 +19,7 @@
 
 | Platform | Download the latest release |
 | --- | --- |
-| macOS 27+ · Apple silicon | [Signed and notarised DMG](https://github.com/jmpijll/slightshot/releases/latest) |
+| macOS 15+ (Sequoia) · Apple silicon | [Signed and notarised DMG](https://github.com/jmpijll/slightshot/releases/latest) |
 | Windows 11 · Intel or AMD | [x64 setup](https://github.com/jmpijll/slightshot/releases/latest/download/Slightshot-windows-x64-setup.exe) · [Portable ZIP](https://github.com/jmpijll/slightshot/releases/latest/download/Slightshot-windows-x64.zip) |
 | Windows 11 · Arm | [ARM64 setup](https://github.com/jmpijll/slightshot/releases/latest/download/Slightshot-windows-arm64-setup.exe) · [Portable ZIP](https://github.com/jmpijll/slightshot/releases/latest/download/Slightshot-windows-arm64.zip) |
 
@@ -47,34 +47,41 @@ area. If the icon is hidden, launch Slightshot again to start a capture.
 Quit from the tray before upgrading.
 
 Windows builds are **unsigned previews** and may trigger a security warning.
-Capture and recording have been tested on an x64 PC. ARM64 builds are
-cross-compiled and still need native desktop testing. See the
-[Windows guide](docs/windows.md) for installation and compatibility details.
+Capture and recording are tested natively on x64 Windows in CI; ARM64 builds are
+cross-compiled and inspected. See the [Windows guide](docs/windows.md) for
+installation and compatibility details.
 
 ## Capture an area
 
 Press <kbd>⌘⇧9</kbd> on Mac or <kbd>Ctrl+Shift+9</kbd> on Windows. Drag to select
-part of one display. Use the magnifier to line up an edge, then drag a handle
-to adjust the selection.
+part of one display, or hover over a window and click (or press <kbd>Space</kbd>)
+to snap cleanly to its bounds. Use the magnifier to line up an edge, then drag a
+handle to adjust the selection.
 
 - **Copy immediately** by holding <kbd>⌘</kbd> or <kbd>Ctrl</kbd> as you start the drag.
-- **Capture a menu or tooltip** with **Capture Area in 5 Seconds** from the menu bar or tray. Open the menu before the countdown ends.
-- **Mark up the selection** with a pen, line, arrow, rectangle, marker or text. Choose **Numbered steps** and click to label a sequence. Drag **Blur** or **Pixelate** over a region to obscure it.
+- **Pick a pixel colour** by pressing <kbd>C</kbd> while hovering to copy its `#RRGGBB` hex value.
+- **Capture a menu or tooltip** with **Capture Area in 5 Seconds** from the menu bar or tray (configurable delay and shortcut on Mac). Open the menu before the countdown ends.
+- **Mark up the selection** with a pen, line, arrow, rectangle, ellipse, spotlight, marker or text. Choose **Numbered steps** and click to label a sequence. Drag **Blur** or **Pixelate** over a region to obscure it.
+- **Edit existing marks** with **Select** (<kbd>V</kbd>): click to select, drag to move, press <kbd>Delete</kbd> to remove, or double-click text to edit it again.
 - **Adjust the next mark** by scrolling over the selection. Scroll up for a thicker stroke or larger text and down for a smaller one. A circle at the pointer previews the size. Existing marks keep their size.
+- **Pin, read text or frame**: click **Pin** (<kbd>⌘⇧P</kbd> / <kbd>Ctrl+Shift+P</kbd>) to float the capture always on top (scroll to zoom), **OCR** (<kbd>⌘⇧T</kbd> / <kbd>Ctrl+Shift+T</kbd>) to copy recognised text offline, or **Backdrop** to add rounded corners, padding and a subtle shadow.
 
-Click **Copy** to paste the result into another app, **Save** for PNG, JPEG or
-TIFF, or **Print**. Cancelling Save As or Print returns you to the editor.
+Click **Copy** to paste the result into another app (preserving Retina 2× DPI
+and Display P3 on Mac), **Save** for PNG, JPEG or TIFF, or **Print**. Cancelling
+Save As or Print returns you to the editor.
 
 ### Edit an image from the clipboard
 
 Already copied an image? Choose **Edit Image from Clipboard** in the menu bar
 or tray. Use **Fit** to see the whole image or **100%** to inspect individual
-pixels. Crop, annotate and copy it again, or save or print the result.
+pixels (or pinch to zoom on Mac). Crop, annotate, OCR, pin or add a backdrop,
+then copy, save or print the result.
 
 ## Record an area
 
 Select an area and click **Record** below it. Slightshot records the live
-screen inside that rectangle, without audio. Click **Stop** beside the timer
+screen inside that rectangle (with optional microphone audio, system audio,
+60 fps and click highlights in macOS Settings). Click **Stop** beside the timer
 to open the recording editor.
 
 ![Slightshot’s Mac recording editor paused on an elevation profile. An orange arrow marks a steep climb. The yellow trim range keeps seconds 1–7 and the blue range shows the note during seconds 3–6.](docs/screenshots/recording.webp)
@@ -85,18 +92,19 @@ to open the recording editor.
    the whole video. Select it to change when it appears and disappears.
    In the example, the clip keeps seconds 1–7 and the “Steep climb” note
    appears from second 3 to second 6 of the original recording.
-3. Click **Save MP4…** to export the trimmed clip with your annotations.
-   Choose **Small & fast**, **Balanced** or **High quality**. Cancelling the
-   export returns you to the editor with your changes intact.
+3. Click **Save MP4…** (with **Small & fast**, **Balanced** or **High quality**),
+   **Save GIF…** for a looping 15 fps GIF, or **Copy** (<kbd>⌘C</kbd> / <kbd>Ctrl+C</kbd>)
+   to paste the exported clip straight into chat. Cancelling an export returns
+   you to the editor with your changes intact.
 
 Annotations stay at fixed positions. If you blur or pixelate something that
 moves, check the full clip before sharing it.
 
 ## Shortcuts
 
-Change the three capture shortcuts in **Settings**. To use Print Screen on
-Windows, first turn off **Use the Print screen key to open screen capture**
-in **Settings → Accessibility → Keyboard**.
+Change capture shortcuts in **Settings**. To use Print Screen on Windows, first
+turn off **Use the Print screen key to open screen capture** in
+**Settings → Accessibility → Keyboard**.
 
 | Action | macOS | Windows |
 | --- | --- | --- |
@@ -108,25 +116,28 @@ in **Settings → Accessibility → Keyboard**.
 
 | Action | macOS | Windows |
 | --- | --- | --- |
+| Snap to hovered window | <kbd>Space</kbd> or click | <kbd>Space</kbd> or click |
+| Copy pixel `#HEX` colour | <kbd>C</kbd> | <kbd>C</kbd> |
+| Switch annotation tool | <kbd>V</kbd> <kbd>P</kbd> <kbd>L</kbd> <kbd>A</kbd> <kbd>R</kbd> <kbd>O</kbd> <kbd>H</kbd> <kbd>M</kbd> <kbd>T</kbd> <kbd>B</kbd> <kbd>X</kbd> <kbd>N</kbd> (or <kbd>0</kbd>–<kbd>9</kbd>) | Same |
+| Pin capture on top | <kbd>⌘⇧P</kbd> | <kbd>Ctrl+Shift+P</kbd> |
+| Copy text (offline OCR) | <kbd>⌘⇧T</kbd> | <kbd>Ctrl+Shift+T</kbd> |
 | Select the whole display | <kbd>⌘A</kbd> | <kbd>Ctrl+A</kbd> |
 | Copy to clipboard | <kbd>⌘C</kbd> | <kbd>Ctrl+C</kbd> |
-| Save to file | <kbd>⌘S</kbd> | <kbd>Ctrl+S</kbd> |
-| Save as | <kbd>⌘⇧S</kbd> | <kbd>Ctrl+Shift+S</kbd> |
+| Save to file / Save as | <kbd>⌘S</kbd> / <kbd>⌘⇧S</kbd> | <kbd>Ctrl+S</kbd> / <kbd>Ctrl+Shift+S</kbd> |
 | Print | <kbd>⌘P</kbd> | <kbd>Ctrl+P</kbd> |
-| Undo the last annotation | <kbd>⌘Z</kbd> | <kbd>Ctrl+Z</kbd> |
-| Redo the last undone annotation | <kbd>⌘⇧Z</kbd> | <kbd>Ctrl+Y</kbd> or <kbd>Ctrl+Shift+Z</kbd> |
+| Undo / Redo | <kbd>⌘Z</kbd> / <kbd>⌘⇧Z</kbd> | <kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd> or <kbd>Ctrl+Shift+Z</kbd> |
+| Delete selected annotation | <kbd>Delete</kbd> | <kbd>Delete</kbd> |
 | Finish typing a note | <kbd>⌘Return</kbd> | <kbd>Ctrl+Enter</kbd> |
 | Confirm, copying by default | <kbd>Return</kbd> | <kbd>Enter</kbd> |
 | Cancel | <kbd>Esc</kbd> or <kbd>⌘X</kbd> | <kbd>Esc</kbd> or <kbd>Ctrl+X</kbd> |
-| Move the selection by one point | Arrow keys | Arrow keys |
-| Move the selection by ten points | <kbd>Shift</kbd> + arrow keys | <kbd>Shift</kbd> + arrow keys |
+| Move the selection by 1 / 10 points | Arrow keys / <kbd>Shift</kbd> + arrows | Arrow keys / <kbd>Shift</kbd> + arrows |
 
-Hold <kbd>Shift</kbd> for a square selection or a constrained line. While
+Hold <kbd>Shift</kbd> for a square selection, circle or constrained line. While
 typing, Undo and Redo apply to the text being edited.
 
 ## Privacy and updates
 
-Captures stay on your computer or clipboard. Slightshot has no upload service,
+Captures and OCR run locally on your computer. Slightshot has no upload service,
 accounts or app telemetry.
 
 - **Mac** uses Sparkle for in-app updates. You can also update via Homebrew.
@@ -134,10 +145,10 @@ accounts or app telemetry.
   or Settings. It requests the latest release from GitHub and offers to open
   the download page. Install the update manually.
 
-## macOS scripting
+## Scripting and URLs
 
-Open a URL from Shortcuts, Alfred, Raycast or a terminal to start a capture,
-even when Slightshot is already running.
+Open a URL from Shortcuts, Alfred, Raycast, PowerShell or a terminal to start a
+capture on macOS or Windows (per-user installer registers `slightshot://`):
 
 ```bash
 open 'slightshot://capture-area'
@@ -146,12 +157,8 @@ open 'slightshot://copy-full'
 ```
 
 Only these exact URLs work. Slightshot ignores commands during an active
-capture or recording. If you have multiple copies installed, target one with
-`open -a '/Applications/Slightshot.app' 'slightshot://capture-area'`.
-
-The executable also accepts `--capture-area`, `--capture-full` and `--copy-full`
-at launch. Use URLs for an already running app because macOS does not deliver
-new launch arguments to it.
+capture or recording. The executables also accept `--capture-area`,
+`--capture-full` and `--copy-full` as launch arguments.
 
 ## Build from source
 
@@ -162,13 +169,13 @@ cd slightshot
 
 | Platform | Tools | Run |
 | --- | --- | --- |
-| macOS | macOS 27 and Xcode 27 command line tools | `make run` |
+| macOS | macOS 15+ and Swift 6.2+ toolchain | `make run` |
 | Windows | [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) | `dotnet run --project Windows/Slightshot` |
 
-The Mac app uses Swift, AppKit and ScreenCaptureKit. The Windows app uses C#,
-WPF, Win32 and the Windows media pipeline. See [Contributing](CONTRIBUTING.md)
-for layout and checks, [Windows builds](docs/windows.md#run-and-build) for
-packaging and [Releasing](docs/RELEASING.md) for publication.
+The Mac app uses Swift, AppKit, Vision and ScreenCaptureKit. The Windows app uses
+C#, WPF, Win32, Windows OCR and Media Foundation. See [Contributing](CONTRIBUTING.md)
+for layout and checks, [Windows builds](docs/windows.md) for packaging and
+[Releasing](docs/RELEASING.md) for publication.
 
 ## License and credits
 

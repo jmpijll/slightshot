@@ -3,7 +3,6 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Win32;
 using Slightshot.Core;
@@ -16,13 +15,17 @@ internal sealed class SettingsWindow : Window
     private readonly Settings settings;
     private readonly Brush secondary;
     private readonly Brush surface;
-    private readonly HotKey[] unavailable;
+    private readonly Func<HotKey[]>? applyShortcuts;
+    private HotKey[] unavailable;
+    private string? duplicateWarning;
     private readonly TextBlock shortcutNote = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
     private readonly Button keyboardSettings = new() { Content = "Open Windows keyboard settings", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 8, 0, 0) };
-    public SettingsWindow(Settings settings, bool? forceDark = null, HotKey[]? unavailable = null)
+
+    public SettingsWindow(Settings settings, bool? forceDark = null, HotKey[]? unavailable = null, Func<HotKey[]>? applyShortcuts = null)
     {
         this.settings = settings;
         this.unavailable = unavailable ?? [];
+        this.applyShortcuts = applyShortcuts;
         Title = "Slightshot Settings"; Width = 560; Height = 620; ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Appearance.ApplyWindowTheme(this, forceDark);
@@ -32,6 +35,7 @@ internal sealed class SettingsWindow : Window
         Content = new Border { Background = Background, Child = tabs };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && e.OriginalSource is not TextBox) Close(); };
     }
+
     private UIElement General()
     {
         var panel = Column();
@@ -55,59 +59,122 @@ internal sealed class SettingsWindow : Window
             if (UpdateCheck.IsChecking) return;
             updates.IsEnabled = false; updates.Content = "Checking…";
             try { await UpdateCheck.RunAsync(this); }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Slightshot", MessageBoxButton.OK, MessageBoxImage.Warning); }
             finally { updates.IsEnabled = true; updates.Content = "Check for Updates…"; }
         };
         panel.Children.Add(Group(null, Row("Version", new TextBlock { Text = $"{AppInfo.Version} · Windows" }), source, updates, Help("Checking asks GitHub for the latest release. Updates are installed from GitHub releases.")));
         return panel;
     }
+
     private UIElement Shortcuts()
     {
         var panel = Column();
-        panel.Children.Add(Group("Global shortcuts", Row("Capture area", Shortcut(() => settings.CaptureAreaHotKey, v => settings.CaptureAreaHotKey = v)), Row("Capture full screen", Shortcut(() => settings.SaveFullScreenHotKey, v => settings.SaveFullScreenHotKey = v)), Row("Copy full screen", Shortcut(() => settings.CopyFullScreenHotKey, v => settings.CopyFullScreenHotKey = v)), Help("Click a field, then press the combination. Print Screen works on its own; other keys need Ctrl, Shift, Alt or Win. Escape clears it.\nChanges take effect when Settings closes."), shortcutNote, keyboardSettings));
+        panel.Children.Add(Group("Global shortcuts",
+            Row("Capture area", Shortcut(() => settings.CaptureAreaHotKey, v => settings.CaptureAreaHotKey = v)),
+            Row("Capture full screen", Shortcut(() => settings.SaveFullScreenHotKey, v => settings.SaveFullScreenHotKey = v)),
+            Row("Copy full screen", Shortcut(() => settings.CopyFullScreenHotKey, v => settings.CopyFullScreenHotKey = v)),
+            Help("Click a field, then press the combination. Print Screen works on its own; other keys need Ctrl, Shift, Alt or Win. Escape clears it.\nChanges apply immediately."),
+            shortcutNote, keyboardSettings));
         AutomationProperties.SetName(shortcutNote, "Shortcut availability");
         keyboardSettings.Click += (_, _) => App.Open("ms-settings:easeofaccess-keyboard");
         UpdateShortcutNote();
-        (string Shortcut, string Description)[] shortcuts = [("Ctrl+A", "Select the whole screen"), ("Ctrl+C", "Copy to clipboard"), ("Ctrl+S", "Save to file"), ("Ctrl+Shift+S", "Save as…"), ("Ctrl+P", "Print"), ("Ctrl+Z", "Undo the last annotation"), ("Ctrl+Y / Ctrl+Shift+Z", "Redo the last annotation"), ("Enter", "Confirm"), ("Esc", "Cancel"), ("Shift+drag", "Constrain to a square or 45°"), ("Ctrl+drag", "Select and copy in one motion"), ("↑↓←→", "Nudge the selection by one point"), ("Ctrl+Enter", "Finish typing an annotation")];
+        (string Shortcut, string Description)[] shortcuts =
+        [
+            ("Ctrl+A", "Select the whole screen"),
+            ("Space / Click", "Snap selection to hovered window"),
+            ("Ctrl+C", "Copy to clipboard"),
+            ("Ctrl+S", "Save to file"),
+            ("Ctrl+Shift+S", "Save as…"),
+            ("Ctrl+Shift+P", "Pin screenshot to screen"),
+            ("Ctrl+Shift+T", "Copy text (OCR)"),
+            ("C", "Copy pixel #HEX color under pointer"),
+            ("Ctrl+P", "Print"),
+            ("Ctrl+Z", "Undo the last annotation"),
+            ("Ctrl+Y / Ctrl+Shift+Z", "Redo the last annotation"),
+            ("V P L A R O H M T B X N", "Switch annotation tools"),
+            ("Enter", "Confirm"),
+            ("Esc", "Cancel"),
+            ("Shift+drag", "Constrain to a square, circle or 45°"),
+            ("Ctrl+drag", "Select and copy in one motion"),
+            ("↑↓←→", "Nudge the selection by one point"),
+            ("Ctrl+Enter", "Finish typing an annotation")
+        ];
         panel.Children.Add(Group("While capturing", shortcuts.Select(s => Row(s.Description, new TextBlock { Text = s.Shortcut, FontFamily = new FontFamily("Consolas"), Foreground = secondary })).ToArray()));
         return panel;
     }
+
     private TextBox Shortcut(Func<HotKey> get, Action<HotKey> set)
     {
         var field = new TextBox { Text = get().ToString(), IsReadOnly = true, Width = 160, Padding = new Thickness(6), HorizontalContentAlignment = HorizontalAlignment.Center };
+        ModifierKeys heldModifiers = ModifierKeys.None;
         field.PreviewMouseLeftButtonDown += (_, e) => { field.Focus(); field.SelectAll(); e.Handled = true; };
-        void Record(KeyEventArgs e)
+
+        static ModifierKeys CurrentModifiers()
         {
-            var key = e.Key == Key.System ? e.SystemKey : e.Key;
-            // WPF's Keyboard.Modifiers omits the Windows keys.
             var modifiers = Keyboard.Modifiers;
             if (Keyboard.IsKeyDown(Key.LWin) || Keyboard.IsKeyDown(Key.RWin)) modifiers |= ModifierKeys.Windows;
+            return modifiers;
+        }
+
+        void Record(KeyEventArgs e, bool fromKeyUp)
+        {
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (key == Key.Tab && !fromKeyUp)
+            {
+                // Preserve keyboard navigation between controls (accessibility).
+                return;
+            }
+            var modifiers = fromKeyUp ? (CurrentModifiers() | heldModifiers) : CurrentModifiers();
+            if (!fromKeyUp) heldModifiers = modifiers;
             var hotKey = HotKey.FromKey(key, modifiers);
+            if (hotKey == null)
+            {
+                // Only swallow keys that belong to an attempted shortcut, never focus navigation keys.
+                if (key is not (Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin or Key.System))
+                    e.Handled = true;
+                return;
+            }
             e.Handled = true;
-            if (hotKey == null) return;
+            heldModifiers = ModifierKeys.None;
             if (!hotKey.IsEmpty && new[] { settings.CaptureAreaHotKey, settings.SaveFullScreenHotKey, settings.CopyFullScreenHotKey }.Any(existing => existing == hotKey && existing != get()))
             {
-                field.ToolTip = "This shortcut is already assigned to another capture action."; return;
+                duplicateWarning = $"{hotKey} is already assigned to another capture action.";
+                field.ToolTip = duplicateWarning;
+                UpdateShortcutNote();
+                return;
             }
+            duplicateWarning = null;
             set(hotKey); field.Text = hotKey.ToString(); field.ToolTip = null;
+            if (applyShortcuts != null) unavailable = applyShortcuts();
             UpdateShortcutNote();
         }
-        field.PreviewKeyDown += (_, e) => Record(e);
-        // Windows usually delivers only the key-up for Print Screen.
-        field.PreviewKeyUp += (_, e) => { if ((e.Key == Key.System ? e.SystemKey : e.Key) == Key.Snapshot) Record(e); };
+
+        field.PreviewKeyDown += (_, e) => Record(e, fromKeyUp: false);
+        // Windows usually delivers only key-up for Print Screen; track modifiers seen before release.
+        field.PreviewKeyUp += (_, e) =>
+        {
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (key == Key.Snapshot) Record(e, fromKeyUp: true);
+            else heldModifiers = CurrentModifiers();
+        };
+        field.LostKeyboardFocus += (_, _) => heldModifiers = ModifierKeys.None;
         return field;
     }
+
     private void UpdateShortcutNote()
     {
         HotKey[] current = [settings.CaptureAreaHotKey, settings.SaveFullScreenHotKey, settings.CopyFullScreenHotKey];
         bool windowsPrintScreen = current.Any(key => key.IsPrintScreen) && HotKeyService.WindowsUsesPrintScreen();
         var notes = new List<string>();
+        if (!string.IsNullOrEmpty(duplicateWarning)) notes.Add(duplicateWarning);
         string[] taken = unavailable.Where(key => current.Contains(key) && !(key.IsPrintScreen && windowsPrintScreen)).Select(key => key.ToString()).ToArray();
         if (taken.Length > 0) notes.Add($"Already in use by another app: {string.Join(", ", taken)}. Quit that app or choose another shortcut.");
-        if (windowsPrintScreen) notes.Add("Windows is using Print Screen to open screen capture. Turn off “Use the Print screen key to open screen capture” in Windows keyboard settings, then close Settings to try again.");
+        if (windowsPrintScreen) notes.Add("Windows is using Print Screen to open screen capture. Turn off “Use the Print screen key to open screen capture” in Windows keyboard settings to use it here.");
         shortcutNote.Text = string.Join("\n", notes);
         shortcutNote.Visibility = notes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         keyboardSettings.Visibility = windowsPrintScreen ? Visibility.Visible : Visibility.Collapsed;
     }
+
     private UIElement Output()
     {
         var panel = Column();
@@ -122,6 +189,7 @@ internal sealed class SettingsWindow : Window
         panel.Children.Add(Group(null, Row("Format", Combo(Enum.GetValues<ImageFormat>(), settings.ImageFormat, v => { settings.ImageFormat = v; quality.Visibility = v == ImageFormat.Jpeg ? Visibility.Visible : Visibility.Collapsed; }, v => v switch { ImageFormat.Png => "PNG", ImageFormat.Jpeg => "JPEG", _ => "TIFF" })), quality, Check("Also copy to the clipboard when saving", settings.CopyAfterSave, v => settings.CopyAfterSave = v)));
         return panel;
     }
+
     private UIElement Capture()
     {
         var panel = Column();
@@ -130,6 +198,7 @@ internal sealed class SettingsWindow : Window
         panel.Children.Add(Group("Annotations", Check("Remember the last tool used", settings.RememberLastTool, v => settings.RememberLastTool = v), Row("Line thickness", Slider(settings.LineWidth, 1, 12, v => settings.LineWidth = v, "1", "12", 1)), Row("Text size", Slider(settings.FontSize, 10, 48, v => settings.FontSize = v, "10", "48", 1))));
         return panel;
     }
+
     private static TabItem Tab(string title, UIElement content) => new() { Header = title, Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } };
     private static StackPanel Column() => new() { Margin = new Thickness(16, 18, 16, 12) };
     private Border Group(string? title, params UIElement[] rows)

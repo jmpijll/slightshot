@@ -18,7 +18,7 @@ public sealed class AnnotationSizeScroll
 {
     private double remainder;
     private Tool? previousTool;
-    public static bool Supports(Tool? tool) => tool is Tool.Pen or Tool.Line or Tool.Arrow or Tool.Rectangle or Tool.Marker or Tool.Text;
+    public static bool Supports(Tool? tool) => tool is Tool.Pen or Tool.Line or Tool.Arrow or Tool.Rectangle or Tool.Ellipse or Tool.Marker or Tool.Text;
     public void Reset() { remainder = 0; previousTool = null; }
     // Delta is in wheel notches, including fractional high-resolution wheel input.
     public AnnotationSizeChange? Adjust(Tool tool, double width, double fontSize, double delta)

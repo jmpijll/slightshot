@@ -7,8 +7,10 @@ struct StepAnnotationTests {
     @Test func numberedStepsAreAvailableAfterTheExistingTools() throws {
         let step = try #require(Tool(rawValue: "step"))
         #expect(Tool.allCases.last == step)
-        #expect(Tool.allCases.prefix(8).map(\.rawValue) ==
-                ["pen", "line", "arrow", "rectangle", "marker", "text", "blur", "pixelate"])
+        #expect(Tool.allCases.map(\.rawValue) == [
+            "select", "pen", "line", "arrow", "rectangle", "ellipse",
+            "spotlight", "marker", "text", "blur", "pixelate", "step",
+        ])
         #expect(step.usesColorAndWidth)
     }
 

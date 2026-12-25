@@ -5,7 +5,7 @@ import PackageDescription
 
 let package = Package(
     name: "Slightshot",
-    platforms: [.macOS("27.0")],
+    platforms: [.macOS(.v15)],
     products: [
         .executable(name: "Slightshot", targets: ["Slightshot"])
     ],

@@ -117,16 +117,23 @@ final class RecordingQualityView: NSView {
 }
 
 final class RecordingExportPanel: NSPanel {
-    init(onCancel: @escaping () -> Void) {
-        super.init(contentRect: CGRect(x: 0, y: 0, width: 300, height: 90),
+    private let progress = NSProgressIndicator()
+    private let statusLabel = NSTextField(labelWithString: "Preparing export…")
+    private var retainedAction: CancelAction?
+
+    init(title: String = "Saving recording…", onCancel: @escaping () -> Void) {
+        super.init(contentRect: CGRect(x: 0, y: 0, width: 320, height: 112),
                    styleMask: [.titled], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
-        title = "Saving recording…"
+        self.title = title
         level = .floating
-        let progress = NSProgressIndicator()
         progress.style = .bar
+        progress.minValue = 0
+        progress.maxValue = 100
         progress.isIndeterminate = true
         progress.startAnimation(nil)
+        statusLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        statusLabel.textColor = .secondaryLabelColor
         let cancel = NSButton(title: "Cancel", target: nil, action: nil)
         cancel.bezelStyle = .rounded
         cancel.keyEquivalent = "\u{1b}"
@@ -135,9 +142,9 @@ final class RecordingExportPanel: NSPanel {
         cancel.action = #selector(CancelAction.cancel)
         // NSControl's target is weak; retain it for the panel's lifetime.
         retainedAction = action
-        let stack = NSStackView(views: [progress, cancel])
+        let stack = NSStackView(views: [statusLabel, progress, cancel])
         stack.orientation = .vertical
-        stack.spacing = 12
+        stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
         contentView?.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -149,7 +156,15 @@ final class RecordingExportPanel: NSPanel {
         center()
     }
 
-    private var retainedAction: CancelAction?
+    func update(progress fraction: Double) {
+        let clamped = min(1, max(0, fraction.isFinite ? fraction : 0))
+        if progress.isIndeterminate {
+            progress.stopAnimation(nil)
+            progress.isIndeterminate = false
+        }
+        progress.doubleValue = clamped * 100
+        statusLabel.stringValue = "Exporting… \(Int((clamped * 100).rounded()))%"
+    }
 
     private final class CancelAction: NSObject {
         let action: () -> Void

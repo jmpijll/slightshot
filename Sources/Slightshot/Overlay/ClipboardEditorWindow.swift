@@ -15,9 +15,10 @@ final class ClipboardEditorWindow: NSWindow, NSWindowDelegate {
 
     init(editor: OverlayView) {
         self.editor = editor
-        super.init(contentRect: editor.bounds, styleMask: [.titled, .closable, .miniaturizable],
+        super.init(contentRect: editor.bounds, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                    backing: .buffered, defer: false)
         title = "Edit Image from Clipboard"
+        minSize = CGSize(width: 480, height: 360)
         isReleasedWhenClosed = false
         acceptsMouseMovedEvents = true
         let host = ClipboardEditorHost(frame: editor.bounds)

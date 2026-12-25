@@ -7,3 +7,11 @@ updates:
     groups:
       github-actions:
         patterns: ['*']
+  - package-ecosystem: swift
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: nuget
+    directory: /Windows
+    schedule:
+      interval: weekly

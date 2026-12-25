@@ -6,6 +6,12 @@ nonisolated enum ProductIcon: String, CaseIterable, Sendable {
     case line
     case arrow
     case rectangle
+    case ellipse
+    case spotlight
+    case select
+    case pin
+    case ocr
+    case backdrop
     case marker
     case text
     case blur
@@ -23,7 +29,7 @@ nonisolated enum ProductIcon: String, CaseIterable, Sendable {
     case check
     case warning
 
-    static let sourceHash = "6d2e85ff60e5481b8d8419533f2b3d6e2cb4297a623625a5adbf6dcfcc52ef94"
+    static let sourceHash = "a626028c48a576bd31314e5609a875a1ce1a207ede28dff7941ff9fa5cde6637"
     static let size: CGFloat = 18
 
     // Generated exhaustive asset dispatch; no conditional application behavior.
@@ -37,6 +43,12 @@ nonisolated enum ProductIcon: String, CaseIterable, Sendable {
         case .line: drawLine(in: context)
         case .arrow: drawArrow(in: context)
         case .rectangle: drawRectangle(in: context)
+        case .ellipse: drawEllipse(in: context)
+        case .spotlight: drawSpotlight(in: context)
+        case .select: drawSelect(in: context)
+        case .pin: drawPin(in: context)
+        case .ocr: drawOcr(in: context)
+        case .backdrop: drawBackdrop(in: context)
         case .marker: drawMarker(in: context)
         case .text: drawText(in: context)
         case .blur: drawBlur(in: context)
@@ -115,6 +127,150 @@ extension ProductIcon {
         path0.addCurve(to: CGPoint(x: 4, y: 3.5),
                          control1: CGPoint(x: 2, y: 4.4),
                          control2: CGPoint(x: 2.9, y: 3.5))
+        path0.closeSubpath()
+        context.addPath(path0)
+        context.drawPath(using: .stroke)
+    }
+
+    nonisolated private func drawEllipse(in context: CGContext) {
+        let path0 = CGMutablePath()
+        path0.move(to: CGPoint(x: 9, y: 3.5))
+        path0.addCurve(to: CGPoint(x: 16, y: 9),
+                         control1: CGPoint(x: 12.866, y: 3.5),
+                         control2: CGPoint(x: 16, y: 5.962))
+        path0.addCurve(to: CGPoint(x: 9, y: 14.5),
+                         control1: CGPoint(x: 16, y: 12.038),
+                         control2: CGPoint(x: 12.866, y: 14.5))
+        path0.addCurve(to: CGPoint(x: 2, y: 9),
+                         control1: CGPoint(x: 5.134, y: 14.5),
+                         control2: CGPoint(x: 2, y: 12.038))
+        path0.addCurve(to: CGPoint(x: 9, y: 3.5),
+                         control1: CGPoint(x: 2, y: 5.962),
+                         control2: CGPoint(x: 5.134, y: 3.5))
+        path0.closeSubpath()
+        context.addPath(path0)
+        context.drawPath(using: .stroke)
+    }
+
+    nonisolated private func drawSpotlight(in context: CGContext) {
+        let path0 = CGMutablePath()
+        path0.move(to: CGPoint(x: 2.5, y: 3.5))
+        path0.addLine(to: CGPoint(x: 15.5, y: 3.5))
+        path0.addLine(to: CGPoint(x: 15.5, y: 14.5))
+        path0.addLine(to: CGPoint(x: 2.5, y: 14.5))
+        path0.closeSubpath()
+        context.addPath(path0)
+        context.drawPath(using: .stroke)
+        let path1 = CGMutablePath()
+        path1.move(to: CGPoint(x: 12, y: 9))
+        path1.addCurve(to: CGPoint(x: 9, y: 12),
+                         control1: CGPoint(x: 12, y: 10.657),
+                         control2: CGPoint(x: 10.657, y: 12))
+        path1.addCurve(to: CGPoint(x: 6, y: 9),
+                         control1: CGPoint(x: 7.343, y: 12),
+                         control2: CGPoint(x: 6, y: 10.657))
+        path1.addCurve(to: CGPoint(x: 9, y: 6),
+                         control1: CGPoint(x: 6, y: 7.343),
+                         control2: CGPoint(x: 7.343, y: 6))
+        path1.addCurve(to: CGPoint(x: 12, y: 9),
+                         control1: CGPoint(x: 10.657, y: 6),
+                         control2: CGPoint(x: 12, y: 7.343))
+        path1.closeSubpath()
+        context.addPath(path1)
+        context.drawPath(using: .stroke)
+    }
+
+    nonisolated private func drawSelect(in context: CGContext) {
+        let path0 = CGMutablePath()
+        path0.move(to: CGPoint(x: 4.5, y: 2.5))
+        path0.addLine(to: CGPoint(x: 4.5, y: 14.5))
+        path0.addLine(to: CGPoint(x: 8, y: 11.2))
+        path0.addLine(to: CGPoint(x: 10.5, y: 15.5))
+        path0.addLine(to: CGPoint(x: 12.5, y: 14.5))
+        path0.addLine(to: CGPoint(x: 10, y: 10.2))
+        path0.addLine(to: CGPoint(x: 14.5, y: 10.2))
+        path0.closeSubpath()
+        context.addPath(path0)
+        context.drawPath(using: .stroke)
+    }
+
+    nonisolated private func drawPin(in context: CGContext) {
+        let path0 = CGMutablePath()
+        path0.move(to: CGPoint(x: 6.5, y: 3))
+        path0.addLine(to: CGPoint(x: 11.5, y: 3))
+        path0.addLine(to: CGPoint(x: 11, y: 7))
+        path0.addLine(to: CGPoint(x: 13.5, y: 9.5))
+        path0.addLine(to: CGPoint(x: 13.5, y: 11))
+        path0.addLine(to: CGPoint(x: 4.5, y: 11))
+        path0.addLine(to: CGPoint(x: 4.5, y: 9.5))
+        path0.addLine(to: CGPoint(x: 7, y: 7))
+        path0.closeSubpath()
+        path0.move(to: CGPoint(x: 9, y: 11))
+        path0.addLine(to: CGPoint(x: 9, y: 15.5))
+        context.addPath(path0)
+        context.drawPath(using: .stroke)
+    }
+
+    nonisolated private func drawOcr(in context: CGContext) {
+        let path0 = CGMutablePath()
+        path0.move(to: CGPoint(x: 2.5, y: 5.5))
+        path0.addLine(to: CGPoint(x: 2.5, y: 3))
+        path0.addCurve(to: CGPoint(x: 3, y: 2.5),
+                         control1: CGPoint(x: 2.5, y: 2.7),
+                         control2: CGPoint(x: 2.7, y: 2.5))
+        path0.addLine(to: CGPoint(x: 5.5, y: 2.5))
+        path0.move(to: CGPoint(x: 12.5, y: 2.5))
+        path0.addLine(to: CGPoint(x: 15, y: 2.5))
+        path0.addCurve(to: CGPoint(x: 15.5, y: 3),
+                         control1: CGPoint(x: 15.3, y: 2.5),
+                         control2: CGPoint(x: 15.5, y: 2.7))
+        path0.addLine(to: CGPoint(x: 15.5, y: 5.5))
+        path0.move(to: CGPoint(x: 15.5, y: 12.5))
+        path0.addLine(to: CGPoint(x: 15.5, y: 15))
+        path0.addCurve(to: CGPoint(x: 15, y: 15.5),
+                         control1: CGPoint(x: 15.5, y: 15.3),
+                         control2: CGPoint(x: 15.3, y: 15.5))
+        path0.addLine(to: CGPoint(x: 12.5, y: 15.5))
+        path0.move(to: CGPoint(x: 5.5, y: 15.5))
+        path0.addLine(to: CGPoint(x: 3, y: 15.5))
+        path0.addCurve(to: CGPoint(x: 2.5, y: 15),
+                         control1: CGPoint(x: 2.7, y: 15.5),
+                         control2: CGPoint(x: 2.5, y: 15.3))
+        path0.addLine(to: CGPoint(x: 2.5, y: 12.5))
+        path0.move(to: CGPoint(x: 5.5, y: 6.5))
+        path0.addLine(to: CGPoint(x: 12.5, y: 6.5))
+        path0.move(to: CGPoint(x: 5.5, y: 9))
+        path0.addLine(to: CGPoint(x: 12.5, y: 9))
+        path0.move(to: CGPoint(x: 5.5, y: 11.5))
+        path0.addLine(to: CGPoint(x: 10, y: 11.5))
+        context.addPath(path0)
+        context.drawPath(using: .stroke)
+    }
+
+    nonisolated private func drawBackdrop(in context: CGContext) {
+        let path0 = CGMutablePath()
+        path0.move(to: CGPoint(x: 3.5, y: 2.5))
+        path0.addLine(to: CGPoint(x: 14.5, y: 2.5))
+        path0.addCurve(to: CGPoint(x: 15.5, y: 3.5),
+                         control1: CGPoint(x: 15.1, y: 2.5),
+                         control2: CGPoint(x: 15.5, y: 2.9))
+        path0.addLine(to: CGPoint(x: 15.5, y: 14.5))
+        path0.addCurve(to: CGPoint(x: 14.5, y: 15.5),
+                         control1: CGPoint(x: 15.5, y: 15.1),
+                         control2: CGPoint(x: 15.1, y: 15.5))
+        path0.addLine(to: CGPoint(x: 3.5, y: 15.5))
+        path0.addCurve(to: CGPoint(x: 2.5, y: 14.5),
+                         control1: CGPoint(x: 2.9, y: 15.5),
+                         control2: CGPoint(x: 2.5, y: 15.1))
+        path0.addLine(to: CGPoint(x: 2.5, y: 3.5))
+        path0.addCurve(to: CGPoint(x: 3.5, y: 2.5),
+                         control1: CGPoint(x: 2.5, y: 2.9),
+                         control2: CGPoint(x: 2.9, y: 2.5))
+        path0.closeSubpath()
+        path0.move(to: CGPoint(x: 6, y: 6))
+        path0.addLine(to: CGPoint(x: 12, y: 6))
+        path0.addLine(to: CGPoint(x: 12, y: 12))
+        path0.addLine(to: CGPoint(x: 6, y: 12))
         path0.closeSubpath()
         context.addPath(path0)
         context.drawPath(using: .stroke)

@@ -18,14 +18,21 @@ final class VideoRangeControl: NSView {
 
     override var isFlipped: Bool { true }
     private var track: CGRect { bounds.insetBy(dx: 10, dy: 10) }
-    private func x(_ time: TimeInterval) -> CGFloat { track.minX + track.width * time / max(duration, 0.001) }
+
+    private func x(_ time: TimeInterval) -> CGFloat {
+        let safeDuration = duration.isFinite && duration > 0 ? duration : 1
+        let safeTime = time.isFinite ? min(safeDuration, max(0, time)) : 0
+        let width = max(0, track.width)
+        return track.minX + width * safeTime / safeDuration
+    }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard track.width > 0, track.height > 0 else { return }
         NSColor.quaternaryLabelColor.setFill()
         NSBezierPath(roundedRect: track, xRadius: 4, yRadius: 4).fill()
         if isEnabled {
             tint.withAlphaComponent(0.5).setFill()
-            CGRect(x: x(start), y: track.minY, width: x(end) - x(start), height: track.height).fill()
+            CGRect(x: x(start), y: track.minY, width: max(0, x(end) - x(start)), height: track.height).fill()
             tint.setFill()
             for time in [start, end] {
                 NSBezierPath(roundedRect: CGRect(x: x(time) - 5, y: track.minY - 5,
@@ -43,7 +50,7 @@ final class VideoRangeControl: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard isEnabled else { return }
+        guard isEnabled, track.width > 0, duration.isFinite, duration > 0 else { return }
         let point = convert(event.locationInWindow, from: nil)
         draggingStart = abs(point.x - x(start)) <= abs(point.x - x(end))
         onBeginChange?()
@@ -51,9 +58,11 @@ final class VideoRangeControl: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard isEnabled else { return }
+        guard isEnabled, track.width > 0, duration.isFinite, duration > 0 else { return }
         let point = convert(event.locationInWindow, from: nil)
-        let time = min(duration, max(0, (point.x - track.minX) / track.width * duration))
+        let ratio = (point.x - track.minX) / track.width
+        let time = min(duration, max(0, ratio * duration))
+        guard time.isFinite else { return }
         let gap = min(1.0 / 30, duration)
         if draggingStart { start = min(time, end - gap) } else { end = max(time, start + gap) }
         onChange?(start, end)

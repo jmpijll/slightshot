@@ -9,6 +9,8 @@ struct Annotation: Identifiable {
         case line(from: CGPoint, to: CGPoint)
         case arrow(from: CGPoint, to: CGPoint)
         case rectangle(CGRect)
+        case ellipse(CGRect)
+        case spotlight(CGRect)
         /// `origin` is the first glyph's top-left corner. Lines wrap at `wrapWidth`
         /// in typed units, the same container width the text box had.
         case text(String, origin: CGPoint, wrapWidth: CGFloat? = nil)
@@ -36,11 +38,11 @@ struct Annotation: Identifiable {
         rasterScale.isFinite && rasterScale > 0 ? rasterScale : 1
     }
 
-    private var effectiveStepScale: CGFloat {
+    var effectiveStepScale: CGFloat {
         stepScale.isFinite && stepScale > 0 ? stepScale : 1
     }
 
-    private var effectiveTextScale: CGFloat {
+    var effectiveTextScale: CGFloat {
         textScale.isFinite && textScale > 0 ? textScale : 1
     }
 
@@ -53,7 +55,7 @@ struct Annotation: Identifiable {
     }
 
     /// Stamp sizing is independent of the pen thickness and text font settings.
-    private static func stepBounds(number: Int, center: CGPoint, scale: CGFloat) -> CGRect {
+    static func stepBounds(number: Int, center: CGPoint, scale: CGFloat) -> CGRect {
         let diameter = max(32, 16 + CGFloat(String(number).count) * 12) * scale
         return CGRect(x: center.x - diameter / 2, y: center.y - diameter / 2,
                       width: diameter, height: diameter)
@@ -105,10 +107,20 @@ struct Annotation: Identifiable {
             drawArrow(from: a, to: b)
 
         case .rectangle(let rect):
-            let path = NSBezierPath(rect: rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2))
+            let inset = Self.safeInset(rect, by: lineWidth / 2)
+            let path = NSBezierPath(rect: inset)
             path.lineWidth = lineWidth
             path.lineJoinStyle = .miter
             path.stroke()
+
+        case .ellipse(let rect):
+            let inset = Self.safeInset(rect, by: lineWidth / 2)
+            let path = NSBezierPath(ovalIn: inset)
+            path.lineWidth = lineWidth
+            path.stroke()
+
+        case .spotlight(let rect):
+            drawSpotlight(rect)
 
         case .text(let string, let origin, let wrapWidth):
             guard !string.isEmpty else { return }
@@ -123,6 +135,26 @@ struct Annotation: Identifiable {
         case .blur, .pixelate:
             break // Raster effects are composited by Renderer, in annotation order.
         }
+    }
+
+    private static func safeInset(_ rect: CGRect, by amount: CGFloat) -> CGRect {
+        let dx = min(amount, rect.width / 2)
+        let dy = min(amount, rect.height / 2)
+        return rect.insetBy(dx: dx, dy: dy)
+    }
+
+    private func drawSpotlight(_ rect: CGRect) {
+        let outer = CGRect(x: -50_000, y: -50_000, width: 100_000, height: 100_000)
+        let veil = NSBezierPath(rect: outer)
+        let radius = min(4, rect.width / 4, rect.height / 4)
+        let focus = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        veil.append(focus)
+        veil.windingRule = .evenOdd
+        NSColor.black.withAlphaComponent(0.55).setFill()
+        veil.fill()
+        NSColor.white.withAlphaComponent(0.85).setStroke()
+        focus.lineWidth = 1.5
+        focus.stroke()
     }
 
     private func drawStep(number: Int, center: CGPoint, fill: NSColor) {
@@ -224,8 +256,10 @@ struct Annotation: Identifiable {
             return box.insetBy(dx: -pad, dy: -pad)
         case .line(let a, let b), .arrow(let a, let b):
             return CGRect(corner: a, corner: b).insetBy(dx: -pad, dy: -pad)
-        case .rectangle(let r), .blur(let r), .pixelate(let r):
+        case .rectangle(let r), .ellipse(let r), .blur(let r), .pixelate(let r):
             return r.insetBy(dx: -pad, dy: -pad)
+        case .spotlight:
+            return CGRect(x: -50_000, y: -50_000, width: 100_000, height: 100_000)
         case .text(let s, let origin, let wrapWidth):
             let size = TextLayout(Self.attributedString(s, color: .white, size: fontSize), wrapWidth: wrapWidth).size
             return CGRect(x: origin.x, y: origin.y, width: size.width * effectiveTextScale,
@@ -238,7 +272,7 @@ struct Annotation: Identifiable {
 }
 
 /// The TextKit 1 stack TextEntryView uses, so committed text breaks lines the same way.
-private struct TextLayout {
+struct TextLayout {
     private let storage: NSTextStorage
     private let manager = NSLayoutManager()
     private let container: NSTextContainer

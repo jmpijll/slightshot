@@ -17,22 +17,22 @@ struct VideoTrimEditorTests {
 
         editor.type("0\(decimal)25", into: editor.trimStart)
         editor.window.makeFirstResponder(editor.window.canvas)
-        #expect(editor.window.reviewTrim.start == 0.25, "Focus loss commits a typed time.")
+        #expect(editor.window.trim.start == 0.25, "Focus loss commits a typed time.")
     }
 
     @Test func typedTimesMoveOnlyTheirEdgeRoundAndRevertInvalidText() async throws {
         let editor = try await Editor()
         editor.commit("1", into: editor.trimEnd)
         editor.commit("1.5", into: editor.trimStart)
-        let trim = editor.window.reviewTrim
+        let trim = editor.window.trim
         #expect(trim.end == 1, "A typed start past the end must not move the end.")
         #expect(abs(trim.start - (1 - VideoTrim.minimumLength)) < 1e-9)
         editor.commit("2.5", into: editor.trimEnd)
-        #expect(editor.window.reviewTrim.end == 2, "A typed end past the recording stops at its end.")
+        #expect(editor.window.trim.end == 2, "A typed end past the recording stops at its end.")
         editor.commit("0.123", into: editor.trimStart)
-        #expect(editor.window.reviewTrim.start == 0.12)
+        #expect(editor.window.trim.start == 0.12)
         editor.commit("abc", into: editor.trimStart)
-        #expect(editor.window.reviewTrim.start == 0.12)
+        #expect(editor.window.trim.start == 0.12)
         #expect(editor.trimStart.stringValue == VideoTimeText.string(0.12))
         editor.commit(VideoTimeText.string(0.12), into: editor.trimStart)
 
@@ -43,42 +43,42 @@ struct VideoTrimEditorTests {
             .whole(2),
         ]
         for expected in undoSteps {
-            editor.window.reviewUndo()
-            #expect(editor.window.reviewTrim == expected)
+            editor.window.performUndo()
+            #expect(editor.window.trim == expected)
         }
     }
 
     @Test func handleClicksThatChangeNothingKeepRedo() async throws {
         let editor = try await Editor()
         editor.commit("1.5", into: editor.trimEnd)
-        editor.window.reviewUndo()
-        #expect(editor.window.reviewTrim.isWhole(of: 2))
+        editor.window.performUndo()
+        #expect(editor.window.trim.isWhole(of: 2))
         try editor.drag(editor.handles, through: [0])
         try editor.drag(editor.handles, through: [2])
-        editor.window.reviewRedo()
-        #expect(editor.window.reviewTrim.end == 1.5, "A stationary click must not clear Redo.")
+        editor.window.performRedo()
+        #expect(editor.window.trim.end == 1.5, "A stationary click must not clear Redo.")
 
         try editor.drag(editor.handles, through: [0, 0.4, 0.5])
-        #expect(editor.window.reviewTrim.start == 0.5)
-        editor.window.reviewUndo()
-        #expect(editor.window.reviewTrim == VideoTrim(start: 0, end: 1.5, recording: 2), "One drag is one step.")
+        #expect(editor.window.trim.start == 0.5)
+        editor.window.performUndo()
+        #expect(editor.window.trim == VideoTrim(start: 0, end: 1.5, recording: 2), "One drag is one step.")
 
         let fractional = try await Editor(frameCount: 61)
         let duration = 61.0 / 30
         fractional.commit("0.5", into: fractional.trimStart)
-        fractional.window.reviewUndo()
+        fractional.window.performUndo()
         try fractional.drag(fractional.handles, through: [0])
-        #expect(fractional.window.reviewTrim == .whole(duration), "A click must preserve the exact recording end.")
-        fractional.window.reviewRedo()
-        #expect(fractional.window.reviewTrim == VideoTrim(start: 0.5, end: duration, recording: duration))
+        #expect(fractional.window.trim == .whole(duration), "A click must preserve the exact recording end.")
+        fractional.window.performRedo()
+        #expect(fractional.window.trim == VideoTrim(start: 0.5, end: duration, recording: duration))
         try fractional.drag(fractional.handles, through: [0.5, 0.7])
-        #expect(fractional.window.reviewTrim.start == 0.7)
-        #expect(fractional.window.reviewTrim.end == duration, "Dragging start never rounds the fixed end.")
+        #expect(fractional.window.trim.start == 0.7)
+        #expect(fractional.window.trim.end == duration, "Dragging start never rounds the fixed end.")
     }
 
     @Test func seekingUpdatesTheTrimTimelinePlayhead() async throws {
         let editor = try await Editor()
-        await editor.window.reviewSeek(to: 1)
+        await editor.window.seek(to: 1)
         #expect(editor.handles.playhead == 1)
     }
 
@@ -86,13 +86,13 @@ struct VideoTrimEditorTests {
         let editor = try await Editor()
         editor.commit("0.5", into: editor.trimStart)
         editor.commit("1.5", into: editor.trimEnd)
-        await editor.window.reviewSeek(to: 1)
-        #expect(editor.window.reviewCurrentTime == 1)
+        await editor.window.seek(to: 1)
+        #expect(editor.window.currentTime == 1)
         editor.keepWhole.performClick(nil)
-        editor.window.reviewUndo()
-        #expect(editor.window.reviewTrim == VideoTrim(start: 0.5, end: 1.5, recording: 2))
+        editor.window.performUndo()
+        #expect(editor.window.trim == VideoTrim(start: 0.5, end: 1.5, recording: 2))
         try await Task.sleep(for: .milliseconds(1500))
-        #expect(editor.window.reviewCurrentTime == 1, "The preview must stay inside the restored trim.")
+        #expect(editor.window.currentTime == 1, "The preview must stay inside the restored trim.")
     }
 
     private var decimal: String { Locale.current.decimalSeparator ?? "." }
@@ -129,7 +129,7 @@ struct VideoTrimEditorTests {
             .first { $0.accessibilityLabel() == "Kept part of the recording" })
         keepWhole = try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "Keep whole recording" })
         window.onSave = { [weak self] edit in self?.saved = edit }
-        await window.reviewSeek(to: 0)
+        await window.seek(to: 0)
     }
 
     deinit {
@@ -176,19 +176,28 @@ struct VideoTrimEditorTests {
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 160, AVVideoHeightKey: 90,
         ])
-        let attributes = CVPixelBufferCreationAttributes(pixelFormatType: .init(rawValue: kCVPixelFormatType_32BGRA),
-                                                        size: .init(width: 160, height: 90))
-        let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: attributes)
-        try writer.start()
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: 160,
+                kCVPixelBufferHeightKey as String: 90,
+            ]
+        )
+        writer.add(input)
+        #expect(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
         for frame in 0..<frameCount {
-            let pixel = try CVMutablePixelBuffer(attributes)
-            let buffer = CVReadOnlyPixelBuffer(pixel)
+            var rawBuffer: CVPixelBuffer?
+            let status = CVPixelBufferCreate(kCFAllocatorDefault, 160, 90, kCVPixelFormatType_32BGRA, nil, &rawBuffer)
+            #expect(status == kCVReturnSuccess)
+            let buffer = try #require(rawBuffer)
             try await RecordingExport.appendWhenReady {
-                try receiver.appendImmediately(buffer, with: CMTime(value: Int64(frame), timescale: 30))
+                guard input.isReadyForMoreMediaData else { return false }
+                return adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 30))
             }
         }
-        receiver.finish()
+        input.markAsFinished()
         writer.endSession(atSourceTime: CMTime(value: Int64(frameCount), timescale: 30))
         await writer.finishWriting()
         #expect(writer.status == .completed)

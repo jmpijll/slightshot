@@ -5,13 +5,14 @@ import OSLog
 
 /// The capture actions a user can bind to a global shortcut.
 nonisolated enum HotKeyAction: CaseIterable, Sendable {
-    case captureArea, saveFullScreen, copyFullScreen
+    case captureArea, saveFullScreen, copyFullScreen, delayedCapture
 
     var title: String {
         switch self {
         case .captureArea: "Capture area"
         case .saveFullScreen: "Capture full screen"
         case .copyFullScreen: "Copy full screen"
+        case .delayedCapture: "Delayed capture"
         }
     }
 }

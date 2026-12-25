@@ -3,6 +3,7 @@ included:
 excluded:
   - .build
   - build
+  - Sources/Slightshot/Overlay/ProductIcon.generated.swift
 
 disabled_rules:
   - todo
@@ -42,4 +43,3 @@ cyclomatic_complexity:
 
 identifier_name:
   min_length: 1
-  excluded: [id, x, y, a, b, r, g, s]

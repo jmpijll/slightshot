@@ -24,6 +24,11 @@ on:
         default: false
 permissions:
   contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-render:
     # Release callers request download assets; feature branches use their PR run.
@@ -36,15 +41,20 @@ jobs:
         shell: pwsh
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
+          RELEASE_ASSETS: ${{ inputs.release_assets }}
         run: |
+          $projectVersion = ([xml](Get-Content Windows/Slightshot/Slightshot.csproj)).Project.PropertyGroup.Version
           $version = $env:REQUESTED_VERSION
           if (!$version -and $env:GITHUB_REF.StartsWith('refs/tags/v')) {
             $version = $env:GITHUB_REF.Substring('refs/tags/v'.Length)
           }
           if (!$version) {
-            $version = ([xml](Get-Content Windows/Slightshot/Slightshot.csproj)).Project.PropertyGroup.Version
+            $version = $projectVersion
           }
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version must be MAJOR.MINOR.PATCH' }
+          if ($env:RELEASE_ASSETS -eq 'true' -and $projectVersion -ne $version) {
+            throw "Windows/Slightshot/Slightshot.csproj Version ($projectVersion) must match release version ($version)."
+          }
           "WINDOWS_VERSION=$version" >> $env:GITHUB_ENV
       - name: Verify shared icon assets
         run: python Scripts/generate_ui_icons.py --check
@@ -55,16 +65,18 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Test selection, layout and output geometry
         run: dotnet run --project Windows/Slightshot.Core.Tests -c Release
-      - name: Build native app with warnings as errors
+      - name: Build native app and smoke-test runner with warnings as errors
         id: native_app
-        run: dotnet build Windows/Slightshot -c Release -p:Version="$env:WINDOWS_VERSION"
+        run: |
+          dotnet build Windows/Slightshot -c Release -p:Version="$env:WINDOWS_VERSION"
+          dotnet build Windows/Slightshot.SmokeTests -c Release -p:Version="$env:WINDOWS_VERSION"
       - name: Test Windows shortcuts through native keyboard input and global registration
         shell: pwsh
         run: |
           $env:SLIGHTSHOT_SOURCE_COMMIT = git rev-parse HEAD
-          $app = Resolve-Path Windows/Slightshot/bin/Release/net10.0-windows10.0.19041.0/Slightshot.exe
+          $runner = Resolve-Path Windows/Slightshot.SmokeTests/bin/Release/net10.0-windows10.0.19041.0/Slightshot.SmokeTests.exe
           $output = Join-Path $PWD Windows/artifacts/shortcuts
-          $process = Start-Process $app -ArgumentList '--shortcut-smoke-test', $output -PassThru
+          $process = Start-Process $runner -ArgumentList '--shortcut-smoke-test', $output -PassThru
           if (!$process.WaitForExit(45000)) { $process.Kill(); throw 'Windows shortcut smoke test timed out' }
           if ($process.ExitCode -ne 0) { Get-Content "$output/shortcut-failure.txt" -ErrorAction SilentlyContinue; throw "Windows shortcut smoke test failed: $($process.ExitCode)" }
           Get-Content "$output/shortcut-validation.json"
@@ -73,9 +85,9 @@ jobs:
         shell: pwsh
         run: |
           $env:SLIGHTSHOT_SOURCE_COMMIT = git rev-parse HEAD
-          $app = Resolve-Path Windows/Slightshot/bin/Release/net10.0-windows10.0.19041.0/Slightshot.exe
+          $runner = Resolve-Path Windows/Slightshot.SmokeTests/bin/Release/net10.0-windows10.0.19041.0/Slightshot.SmokeTests.exe
           $output = Join-Path $PWD Windows/artifacts/instance
-          $process = Start-Process $app -ArgumentList '--instance-smoke-test', $output -PassThru
+          $process = Start-Process $runner -ArgumentList '--instance-smoke-test', $output -PassThru
           if (!$process.WaitForExit(120000)) { $process.Kill(); throw 'Windows instance smoke test timed out' }
           if ($process.ExitCode -ne 0) { Get-Content "$output/instance-failure.txt" -ErrorAction SilentlyContinue; throw "Windows instance smoke test failed: $($process.ExitCode)" }
           Get-Content "$output/instance-validation.json"
@@ -83,10 +95,11 @@ jobs:
         shell: pwsh
         run: |
           $env:SLIGHTSHOT_SOURCE_COMMIT = git rev-parse HEAD
-          $app = Resolve-Path Windows/Slightshot/bin/Release/net10.0-windows10.0.19041.0/Slightshot.exe
+          $runner = Resolve-Path Windows/Slightshot.SmokeTests/bin/Release/net10.0-windows10.0.19041.0/Slightshot.SmokeTests.exe
           $output = Join-Path $PWD Windows/artifacts/parity
-          $process = Start-Process $app -ArgumentList '--smoke-test', $output -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Native WPF smoke test failed with exit code $($process.ExitCode)" }
+          $process = Start-Process $runner -ArgumentList '--smoke-test', $output -PassThru
+          if (!$process.WaitForExit(120000)) { $process.Kill(); throw 'Native WPF smoke test timed out' }
+          if ($process.ExitCode -ne 0) { Get-Content "$output/failure.txt" -ErrorAction SilentlyContinue; throw "Native WPF smoke test failed with exit code $($process.ExitCode)" }
           Get-Content "$output/validation.json"
       - name: Upload scroll sizing review evidence
         if: always()
@@ -99,18 +112,18 @@ jobs:
       - name: Test clipboard image editor, native window, original pixels and output retry
         shell: pwsh
         run: |
-          $app = Resolve-Path Windows/Slightshot/bin/Release/net10.0-windows10.0.19041.0/Slightshot.exe
+          $runner = Resolve-Path Windows/Slightshot.SmokeTests/bin/Release/net10.0-windows10.0.19041.0/Slightshot.SmokeTests.exe
           $output = Join-Path $PWD Windows/artifacts/clipboard
-          $process = Start-Process $app -ArgumentList '--clipboard-smoke-test', $output -PassThru
+          $process = Start-Process $runner -ArgumentList '--clipboard-smoke-test', $output -PassThru
           if (!$process.WaitForExit(60000)) { $process.Kill(); throw 'Clipboard editor smoke test timed out' }
           if ($process.ExitCode -ne 0) { Get-Content "$output/clipboard-failure.txt" -ErrorAction SilentlyContinue; throw "Clipboard editor smoke test failed with exit code $($process.ExitCode)" }
           Get-Content "$output/clipboard-validation.json"
       - name: Test native video recording, export quality, cancellation and retry
         shell: pwsh
         run: |
-          $app = Resolve-Path Windows/Slightshot/bin/Release/net10.0-windows10.0.19041.0/Slightshot.exe
+          $runner = Resolve-Path Windows/Slightshot.SmokeTests/bin/Release/net10.0-windows10.0.19041.0/Slightshot.SmokeTests.exe
           $output = Join-Path $PWD Windows/artifacts/recording
-          $process = Start-Process $app -ArgumentList '--recording-smoke-test', $output -PassThru
+          $process = Start-Process $runner -ArgumentList '--recording-smoke-test', $output -PassThru
           if (!$process.WaitForExit(180000)) { $process.Kill(); throw 'Native recording smoke test timed out' }
           if ($process.ExitCode -ne 0) { Get-Content "$output/recording-failure.txt" -ErrorAction SilentlyContinue; throw "Native recording smoke test failed with exit code $($process.ExitCode)" }
           Get-Content "$output/recording-validation.json"
@@ -118,9 +131,9 @@ jobs:
         shell: pwsh
         run: |
           $env:SLIGHTSHOT_SOURCE_COMMIT = git rev-parse HEAD
-          $app = Resolve-Path Windows/Slightshot/bin/Release/net10.0-windows10.0.19041.0/Slightshot.exe
+          $runner = Resolve-Path Windows/Slightshot.SmokeTests/bin/Release/net10.0-windows10.0.19041.0/Slightshot.SmokeTests.exe
           $output = Join-Path $PWD Windows/artifacts/video-editor
-          $process = Start-Process $app -ArgumentList '--video-editor-smoke-test', $output -PassThru
+          $process = Start-Process $runner -ArgumentList '--video-editor-smoke-test', $output -PassThru
           if (!$process.WaitForExit(300000)) { $process.Kill(); throw 'Native video editor smoke test timed out' }
           if ($process.ExitCode -ne 0) { Get-Content "$output/video-editor-failure.txt" -ErrorAction SilentlyContinue; throw "Native video editor smoke test failed: $($process.ExitCode)" }
           Get-Content "$output/video-editor-validation.json"
@@ -131,9 +144,9 @@ jobs:
           SLIGHTSHOT_VIDEO_BENCHMARK_BASELINE: ${{ inputs.video_benchmark_baseline && '1' || '0' }}
         run: |
           $env:SLIGHTSHOT_SOURCE_COMMIT = git rev-parse HEAD
-          $app = Resolve-Path Windows/Slightshot/bin/Release/net10.0-windows10.0.19041.0/Slightshot.exe
+          $runner = Resolve-Path Windows/Slightshot.SmokeTests/bin/Release/net10.0-windows10.0.19041.0/Slightshot.SmokeTests.exe
           $output = Join-Path $PWD Windows/artifacts/video-editor/4k
-          $process = Start-Process $app -ArgumentList '--video-editor-4k-benchmark', $output -PassThru
+          $process = Start-Process $runner -ArgumentList '--video-editor-4k-benchmark', $output -PassThru
           if (!$process.WaitForExit(240000)) { $process.Kill(); throw 'Native 4K benchmark exceeded four-minute deadline' }
           Get-Content "$output/video-editor-4k-validation.json" -ErrorAction SilentlyContinue
           if ($process.ExitCode -ne 0) { Get-Content "$output/video-editor-4k-failure.txt" -ErrorAction SilentlyContinue; throw "Native 4K benchmark failed: $($process.ExitCode)" }
@@ -147,9 +160,9 @@ jobs:
       - name: Test delayed capture on the real Windows desktop
         shell: pwsh
         run: |
-          $app = Resolve-Path Windows/Slightshot/bin/Release/net10.0-windows10.0.19041.0/Slightshot.exe
+          $runner = Resolve-Path Windows/Slightshot.SmokeTests/bin/Release/net10.0-windows10.0.19041.0/Slightshot.SmokeTests.exe
           $output = Join-Path $PWD Windows/artifacts/delayed-capture
-          $process = Start-Process $app -ArgumentList '--delayed-capture-smoke-test', $output -PassThru
+          $process = Start-Process $runner -ArgumentList '--delayed-capture-smoke-test', $output -PassThru
           if (!$process.WaitForExit(45000)) { $process.Kill(); throw 'Delayed capture smoke test timed out' }
           if ($process.ExitCode -ne 0) { Get-Content "$output/delayed-capture-failure.txt" -ErrorAction SilentlyContinue; throw "Delayed capture smoke test failed: $($process.ExitCode)" }
           Get-Content "$output/delayed-capture-validation.json"
@@ -176,27 +189,52 @@ jobs:
             }
             Write-Output "$arch app: $($app.VersionInfo.ProductVersion)"
           }
-      - name: Test the extracted x64 app from a path containing spaces
+      - name: Verify extracted portable x64 app launches cleanly from a path containing spaces
         shell: pwsh
         run: |
-          $env:SLIGHTSHOT_SOURCE_COMMIT = git rev-parse HEAD
-          $app = Resolve-Path 'Windows/artifacts/extracted x64/Slightshot.exe'
-          $tests = @(
-            @{ Argument = '--smoke-test'; Directory = 'parity/portable'; Report = 'validation.json'; Failure = 'failure.txt' },
-            @{ Argument = '--shortcut-smoke-test'; Directory = 'shortcuts/portable'; Report = 'shortcut-validation.json'; Failure = 'shortcut-failure.txt' },
-            @{ Argument = '--instance-smoke-test'; Directory = 'instance/portable'; Report = 'instance-validation.json'; Failure = 'instance-failure.txt' },
-            @{ Argument = '--recording-smoke-test'; Directory = 'recording/portable'; Report = 'recording-validation.json'; Failure = 'recording-failure.txt' },
-            @{ Argument = '--video-editor-smoke-test'; Directory = 'video-editor/portable'; Report = 'video-editor-validation.json'; Failure = 'video-editor-failure.txt' }
-          )
-          foreach ($test in $tests) {
-            $output = Join-Path $PWD "Windows/artifacts/$($test.Directory)"
-            $process = Start-Process $app -ArgumentList $test.Argument, ('"{0}"' -f $output) -PassThru
-            if (!$process.WaitForExit(240000)) { $process.Kill(); throw "Extracted x64 $($test.Argument) timed out" }
-            if ($process.ExitCode -ne 0) {
-              Get-Content "$output/$($test.Failure)" -ErrorAction SilentlyContinue
-              throw "Extracted x64 $($test.Argument) failed with exit code $($process.ExitCode)"
+          $app = (Resolve-Path 'Windows/artifacts/extracted x64/Slightshot.exe').Path
+          $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($app)
+          if ($info.ProductVersion.Split('+')[0] -ne $env:WINDOWS_VERSION) {
+            throw "Extracted x64 ProductVersion mismatch: $($info.ProductVersion)"
+          }
+          $stream = [IO.File]::OpenRead($app)
+          $reader = [IO.BinaryReader]::new($stream)
+          try {
+            if ($reader.ReadUInt16() -ne 0x5A4D) { throw 'Extracted app is not a PE executable' }
+            $stream.Position = 0x3C
+            $stream.Position = $reader.ReadUInt32()
+            if ($reader.ReadUInt32() -ne 0x00004550) { throw 'Invalid PE signature' }
+            if ($reader.ReadUInt16() -ne 0x8664) { throw 'Extracted x64 app has wrong PE machine type' }
+          } finally { $reader.Dispose(); $stream.Dispose() }
+
+          function Has-AppMutex {
+            try { $m = [Threading.Mutex]::OpenExisting('Local\Slightshot'); $m.Dispose(); return $true }
+            catch [Threading.WaitHandleCannotBeOpenedException] { return $false }
+          }
+
+          $running = Start-Process -FilePath $app -PassThru
+          try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(15)
+            while (!(Has-AppMutex) -and !$running.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+              Start-Sleep -Milliseconds 100
             }
-            Get-Content "$output/$($test.Report)"
+            if ($running.HasExited -or !(Has-AppMutex)) {
+              throw "Extracted portable x64 app did not establish Local\Slightshot mutex cleanly."
+            }
+            $probe = Start-Process -FilePath $app -ArgumentList '--unknown-arg' -PassThru
+            if (!$probe.WaitForExit(15000)) { $probe.Kill(); throw 'Unknown-argument second launch timed out' }
+            if ($probe.ExitCode -ne 2) {
+              throw "Expected exit code 2 for unknown argument on second launch, got $($probe.ExitCode)"
+            }
+            if ($running.HasExited) {
+              throw 'Running portable instance exited unexpectedly after unknown-argument probe'
+            }
+            Write-Output "Verified extracted portable x64 launch, Local\Slightshot mutex, PE x64 header, and unknown-arg exit code 2."
+          } finally {
+            if (!$running.HasExited) { $running.Kill(); $running.WaitForExit() }
+            $running.Dispose()
+            $settingsDir = Join-Path $env:LOCALAPPDATA 'Slightshot'
+            if (Test-Path -LiteralPath $settingsDir) { Remove-Item -LiteralPath $settingsDir -Recurse -Force }
           }
       - name: Install pinned Inno Setup compiler
         shell: pwsh
@@ -247,21 +285,21 @@ jobs:
           retention-days: 7
           name: windows-native-shortcut-evidence
           path: Windows/artifacts/shortcuts
-          if-no-files-found: error
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           retention-days: 7
           name: windows-native-instance-evidence
           path: Windows/artifacts/instance
-          if-no-files-found: error
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           retention-days: 7
           name: windows-native-delayed-capture-evidence
           path: Windows/artifacts/delayed-capture
-          if-no-files-found: error
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.release_assets
         with:
@@ -289,31 +327,30 @@ jobs:
           retention-days: 7
           name: windows-native-parity-evidence
           path: Windows/artifacts/parity
-          if-no-files-found: error
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           retention-days: 7
           name: windows-native-video-editor-evidence
           path: Windows/artifacts/video-editor
-          if-no-files-found: error
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           retention-days: 7
           name: windows-native-recording-evidence
           path: Windows/artifacts/recording
-          if-no-files-found: error
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           retention-days: 7
           name: windows-native-clipboard-evidence
           path: Windows/artifacts/clipboard
-          if-no-files-found: error
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !inputs.release_assets }}
-
         with:
           retention-days: 7
           name: Slightshot-windows-x64

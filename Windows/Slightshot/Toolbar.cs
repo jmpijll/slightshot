@@ -75,31 +75,58 @@ internal sealed class Toolbar
     private readonly Dictionary<Tool, ToolbarButton> buttons = [];
     private readonly ToolbarButton colorButton;
     private readonly ToolbarButton redoButton;
+    private readonly ToolbarButton backdropButton;
     private readonly FrostedPanel tools, actions;
     private FrostedPanel? palette;
     private Slider? widthSlider;
     private RectD toolsRect;
+    private RectD lastBounds;
     private readonly List<SwatchButton> swatches = [];
     private static Tool? lastTool;
     public Tool? ActiveTool { get; private set; }
-    private static ProductIcon IconForTool(Tool tool) => tool switch
+    public bool BackdropEnabled { get; private set; }
+
+    internal static ProductIcon IconForTool(Tool tool) => tool switch
     {
-        Tool.Pen => ProductIcon.Pen, Tool.Line => ProductIcon.Line,
-        Tool.Arrow => ProductIcon.Arrow, Tool.Rectangle => ProductIcon.Rectangle,
-        Tool.Marker => ProductIcon.Marker, Tool.Text => ProductIcon.Text,
-        Tool.Blur => ProductIcon.Blur, Tool.Pixelate => ProductIcon.Pixelate,
+        Tool.Select => ProductIcon.Select,
+        Tool.Pen => ProductIcon.Pen,
+        Tool.Line => ProductIcon.Line,
+        Tool.Arrow => ProductIcon.Arrow,
+        Tool.Rectangle => ProductIcon.Rectangle,
+        Tool.Ellipse => ProductIcon.Ellipse,
+        Tool.Spotlight => ProductIcon.Spotlight,
+        Tool.Marker => ProductIcon.Marker,
+        Tool.Text => ProductIcon.Text,
+        Tool.Blur => ProductIcon.Blur,
+        Tool.Pixelate => ProductIcon.Pixelate,
         Tool.Step => ProductIcon.Step,
         _ => throw new ArgumentOutOfRangeException(nameof(tool))
     };
 
-    public Toolbar(Canvas host, EditorImageSource display, Settings settings, Action<Tool?> toolChanged, Action changed, Action undo, Action redo, Action<CaptureAction> perform, Action close, Action record, bool allowsRecording = true)
+    public Toolbar(
+        Canvas host,
+        EditorImageSource display,
+        Settings settings,
+        Action<Tool?> toolChanged,
+        Action changed,
+        Action undo,
+        Action redo,
+        Action<CaptureAction> perform,
+        Action close,
+        Action record,
+        Action? pin = null,
+        Action? ocr = null,
+        Action<bool>? backdropToggled = null,
+        bool allowsRecording = true)
     {
         this.allowsRecording = allowsRecording;
         this.host = host; this.display = display; this.settings = settings; this.toolChanged = toolChanged; this.changed = changed;
+        lastBounds = new(0, 0, display.Width, display.Height);
+
         var toolViews = new List<FrameworkElement>();
         foreach (var tool in Enum.GetValues<Tool>())
         {
-            var button = new ToolbarButton(IconForTool(tool), tool == Tool.Step ? "Numbered steps" : tool.ToString(), () => Select(ActiveTool == tool ? null : tool)) { Accent = settings.AnnotationColor };
+            var button = new ToolbarButton(IconForTool(tool), ToolShortcuts.ShortcutHint(tool), () => Select(ActiveTool == tool ? null : tool)) { Accent = settings.AnnotationColor };
             buttons[tool] = button; toolViews.Add(button);
         }
         toolViews.Add(Separator(true));
@@ -108,12 +135,29 @@ internal sealed class Toolbar
         redoButton = new ToolbarButton(ProductIcon.Redo, "Redo  Ctrl+Y / Ctrl+Shift+Z", redo) { IsEnabled = false };
         toolViews.Add(colorButton); toolViews.Add(undoButton); toolViews.Add(redoButton);
         tools = new FrostedPanel(Stack(toolViews, true));
-        var actionViews = new List<FrameworkElement> {
+
+        ToolbarButton? backdropRef = null;
+        backdropRef = new ToolbarButton(ProductIcon.Backdrop, "Backdrop", () =>
+        {
+            BackdropEnabled = !BackdropEnabled;
+            backdropRef!.Selected = BackdropEnabled;
+            backdropRef.InvalidateVisual();
+            backdropToggled?.Invoke(BackdropEnabled);
+        }) { Accent = settings.AnnotationColor };
+        backdropButton = backdropRef;
+
+        var actionViews = new List<FrameworkElement>
+        {
+            new ToolbarButton(ProductIcon.Pin, "Pin to screen  Ctrl+Shift+P", () => pin?.Invoke()),
+            new ToolbarButton(ProductIcon.Ocr, "Copy text (OCR)  Ctrl+Shift+T", () => ocr?.Invoke()),
+            backdropButton,
             new ToolbarButton(ProductIcon.Print, "Print  Ctrl+P", () => perform(CaptureAction.Print)),
             new ToolbarButton(ProductIcon.Copy, "Copy  Ctrl+C", () => perform(CaptureAction.Copy)),
             new ToolbarButton(ProductIcon.Save, "Save  Ctrl+S  ·  Save As  Ctrl+Shift+S", () => perform(CaptureAction.Save)),
-            Separator(false), new ToolbarButton(ProductIcon.Close, "Close  Esc", close) };
-        if (allowsRecording) actionViews.Insert(3, new ToolbarButton(ProductIcon.Record, "Record selected area", record));
+            Separator(false),
+            new ToolbarButton(ProductIcon.Close, "Close  Esc", close)
+        };
+        if (allowsRecording) actionViews.Insert(6, new ToolbarButton(ProductIcon.Record, "Record selected area", record));
         actions = new FrostedPanel(Stack(actionViews, false));
         host.Children.Add(tools); host.Children.Add(actions); SetVisible(false);
     }
@@ -122,18 +166,17 @@ internal sealed class Toolbar
     {
         ActiveTool = tool;
         foreach (var (candidate, button) in buttons) { button.Selected = candidate == tool; button.InvalidateVisual(); }
-        colorButton.IsEnabled = tool is not (Tool.Blur or Tool.Pixelate);
+        colorButton.IsEnabled = tool is not (Tool.Select or Tool.Blur or Tool.Pixelate or Tool.Spotlight);
         if (tool == null || !colorButton.IsEnabled) HidePalette();
         if (settings.RememberLastTool) lastTool = tool;
         toolChanged(tool);
     }
     public void RestoreTool() { if (settings.RememberLastTool && ActiveTool == null && lastTool != null) Select(lastTool); }
-    public void SetRedoAvailability(bool canRedo)
-    {
-        redoButton.IsEnabled = canRedo;
-    }
+    public void SetRedoAvailability(bool canRedo) => redoButton.IsEnabled = canRedo;
+
     public void Layout(RectD? selection, RectD bounds, bool visible)
     {
+        lastBounds = bounds;
         visible = visible && (allowsRecording ? selection is { Width: >= 8, Height: >= 8 } : selection is { Width: > 0, Height: > 0 });
         SetVisible(visible);
         if (!visible || selection == null) return;
@@ -142,6 +185,7 @@ internal sealed class Toolbar
         if (!allowsRecording) actionRect = actionRect with { X = actionRect.X + 32, Width = actionRect.Width - 32 };
         tools.Place(layout.Tools, display, allowsRecording); actions.Place(actionRect, display, allowsRecording); LayoutPalette(bounds);
     }
+
     private void SetVisible(bool visible)
     {
         tools.Visibility = actions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
@@ -149,6 +193,7 @@ internal sealed class Toolbar
     }
     public void HidePalette() { if (palette != null) host.Children.Remove(palette); palette = null; widthSlider = null; swatches.Clear(); }
     public void SyncWidth() { if (widthSlider != null) widthSlider.Value = settings.LineWidth; }
+
     private void TogglePalette()
     {
         if (palette != null) { HidePalette(); return; }
@@ -169,25 +214,32 @@ internal sealed class Toolbar
         AutomationProperties.SetName(slider, "Thickness");
         slider.ValueChanged += (_, _) => { settings.LineWidth = slider.Value; changed(); };
         column.Children.Add(slider);
-        palette = new FrostedPanel(column); host.Children.Add(palette); LayoutPalette(new(0, 0, display.Width, display.Height));
+        palette = new FrostedPanel(column); host.Children.Add(palette);
+        var viewportBounds = host.ActualWidth > 0 && host.ActualHeight > 0
+            ? new RectD(0, 0, host.ActualWidth, host.ActualHeight)
+            : lastBounds;
+        LayoutPalette(viewportBounds);
     }
+
     private void PickColor(string hex)
     {
         settings.AnnotationColor = hex; colorButton.Swatch = hex; colorButton.InvalidateVisual();
+        backdropButton.Accent = hex; backdropButton.InvalidateVisual();
         foreach (var button in buttons.Values) { button.Accent = hex; button.InvalidateVisual(); }
         foreach (var button in swatches) { button.Picked = button.Hex == hex; button.InvalidateVisual(); }
         changed();
     }
+
     private void LayoutPalette(RectD bounds)
     {
         if (palette == null) return;
         const double width = 156, height = 86;
         double x = toolsRect.Right + 8;
         if (x + width > bounds.Right - 4) x = toolsRect.Left - 8 - width;
-        // The colour button follows every tool and the separator in the vertical bar.
         double swatchY = toolsRect.Top + 4 + Enum.GetValues<Tool>().Length * 32 + 3 + 15;
         palette.Place(new(OverlayStyle.Fit(x, width, bounds.Width), OverlayStyle.Fit(swatchY - height / 2, height, bounds.Height), width, height), display, allowsRecording);
     }
+
     private static StackPanel Stack(IEnumerable<FrameworkElement> views, bool vertical)
     {
         var stack = new StackPanel { Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal, Margin = new Thickness(4) };
@@ -199,6 +251,7 @@ internal sealed class Toolbar
         }
         return stack;
     }
+
     private static FrameworkElement Separator(bool vertical) => new Border { Width = vertical ? 22 : 1, Height = vertical ? 1 : 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Background = AnnotationRenderer.Brush("#FFFFFF", 0.18) };
 
     private sealed class SwatchButton : Button

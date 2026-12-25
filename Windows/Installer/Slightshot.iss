@@ -79,6 +79,13 @@ Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignor
 Name: "{userprograms}\Slightshot"; Filename: "{app}\Slightshot.exe"; WorkingDir: "{app}"
 Name: "{userdesktop}\Slightshot"; Filename: "{app}\Slightshot.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
+[Registry]
+; Register per-user slightshot:// URL scheme for capture-area, capture-full and copy-full.
+Root: HKCU; Subkey: "Software\Classes\slightshot"; ValueType: string; ValueName: ""; ValueData: "URL:Slightshot Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\slightshot"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\slightshot\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Slightshot.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\slightshot\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Slightshot.exe"" ""%1"""
+
 [Run]
 Filename: "{app}\Slightshot.exe"; Description: "Launch Slightshot"; Flags: nowait postinstall skipifsilent
 

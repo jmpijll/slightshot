@@ -26,7 +26,27 @@ final class ApplicationCommandInbox {
     private let ownerID: UUID
     private let now: () -> Date
     private let reportExpired: (ApplicationCommand, TimeInterval) -> Void
-    private var watchSource: DispatchSourceFileSystemObject?
+    nonisolated private final class WatchHandle: @unchecked Sendable {
+        private let lock = NSLock()
+        private var source: DispatchSourceFileSystemObject?
+
+        var isActive: Bool { lock.withLock { source != nil } }
+
+        func set(_ newSource: DispatchSourceFileSystemObject) {
+            lock.withLock { source = newSource }
+        }
+
+        func cancel() {
+            let existing: DispatchSourceFileSystemObject? = lock.withLock {
+                let current = source
+                source = nil
+                return current
+            }
+            existing?.cancel()
+        }
+    }
+
+    private let watchHandle = WatchHandle()
 
     static func userDirectory() throws -> URL {
         try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
@@ -64,14 +84,14 @@ final class ApplicationCommandInbox {
         }
     }
 
-    isolated deinit {
-        watchSource?.cancel()
+    nonisolated deinit {
+        watchHandle.cancel()
         close(ownerDescriptor)
     }
 
     func startReceiving(_ receive: @escaping @MainActor (ApplicationCommand) -> Void) throws {
         guard isOwner else { throw RoutingError.ownerUnavailable }
-        guard watchSource == nil else { return }
+        guard !watchHandle.isActive else { return }
         let descriptor = open(directory.path, O_EVTONLY | O_CLOEXEC | O_NOFOLLOW)
         guard descriptor >= 0 else { throw Self.posixError() }
         // Watch the directory because atomic writes replace the inbox's inode.
@@ -89,14 +109,13 @@ final class ApplicationCommandInbox {
             }
         }
         source.setCancelHandler { close(descriptor) }
-        watchSource = source
+        watchHandle.set(source)
         source.resume()
         for command in try takePending() { receive(command) }
     }
 
     func stopReceiving() {
-        watchSource?.cancel()
-        watchSource = nil
+        watchHandle.cancel()
     }
 
     func send(_ command: ApplicationCommand) throws {

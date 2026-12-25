@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage.CIFilterBuiltins
+import Darwin
 
 nonisolated enum RasterEffect: Sendable {
     case blur, pixelate
@@ -8,8 +9,8 @@ nonisolated enum RasterEffect: Sendable {
 /// Processes only the requested pixels. Reusing the Core Image context avoids
 /// rebuilding its GPU resources for every pointer update.
 nonisolated enum RasterEffects {
-    private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    private static let imageContext = CIContext(options: [.workingColorSpace: colorSpace,
+    private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    private static let imageContext = CIContext(options: [.workingColorSpace: sRGB,
                                                          .cacheIntermediates: false])
 
     /// Call on a worker before interaction, so Core Image's context and first
@@ -17,7 +18,7 @@ nonisolated enum RasterEffects {
     static func prewarmBlur(scale: CGFloat) {
         guard scale.isFinite, scale > 0, Float(8 * scale).isFinite,
               let context = CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8,
-                bytesPerRow: 32 * 4, space: colorSpace,
+                bytesPerRow: 32 * 4, space: sRGB,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let data = context.data else { return }
         let bytes = data.bindMemory(to: UInt8.self, capacity: 32 * 32 * 4)
@@ -36,6 +37,7 @@ nonisolated enum RasterEffects {
     }
 
     static func render(_ effect: RasterEffect, image: CGImage, pixels: CGRect, scale: CGFloat) -> CGImage? {
+        let space = Renderer.outputColorSpace(for: image)
         switch effect {
         case .blur:
             let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
@@ -48,47 +50,53 @@ nonisolated enum RasterEffects {
                                     y: sampleRect.maxY - pixels.maxY,
                                     width: pixels.width, height: pixels.height)
             guard let output = filter.outputImage else { return nil }
-            return imageContext.createCGImage(output, from: outputRect, format: .RGBA8, colorSpace: colorSpace)
+            return imageContext.createCGImage(output, from: outputRect, format: .RGBA8, colorSpace: space)
         case .pixelate:
             guard let crop = image.cropping(to: pixels) else { return nil }
-            return pixelate(crop, blockSize: max(1, Int((12 * scale).rounded())))
+            return pixelate(crop, blockSize: max(1, Int((12 * scale).rounded())), colorSpace: space)
         }
     }
 
-    /// Average premultiplied channels per block, including partial edge blocks.
-    /// This also avoids interpolated or transparent edges in the exported image.
-    private static func pixelate(_ image: CGImage, blockSize: Int) -> CGImage? {
+    /// Vectorized SIMD block average + `memset_pattern4` row fill. Preserves exact
+    /// averages for both full and partial edge blocks with no interpolated edges.
+    private static func pixelate(_ image: CGImage, blockSize: Int, colorSpace: CGColorSpace) -> CGImage? {
         let width = image.width, height = image.height
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-            bytesPerRow: width * 4, space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let data = context.data else { return nil }
+        guard width > 0, height > 0,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let rawData = context.data else { return nil }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let bytes = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        let bytes = rawData.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        let rowBytes = width * 4
+
         for top in stride(from: 0, to: height, by: blockSize) {
+            let bottom = min(top + blockSize, height)
             for left in stride(from: 0, to: width, by: blockSize) {
-                let bottom = min(top + blockSize, height), right = min(left + blockSize, width)
-                var redSum = 0, greenSum = 0, blueSum = 0, alphaSum = 0
+                let right = min(left + blockSize, width)
+                let blockWidth = right - left
+                let count = UInt32((bottom - top) * blockWidth)
+                var sum = SIMD4<UInt32>.zero
+
                 for y in top..<bottom {
-                    for x in left..<right {
-                        let offset = (y * width + x) * 4
-                        redSum += Int(bytes[offset])
-                        greenSum += Int(bytes[offset + 1])
-                        blueSum += Int(bytes[offset + 2])
-                        alphaSum += Int(bytes[offset + 3])
+                    var offset = y * rowBytes + left * 4
+                    for _ in 0..<blockWidth {
+                        sum &+= SIMD4<UInt32>(UInt32(bytes[offset]), UInt32(bytes[offset + 1]),
+                                              UInt32(bytes[offset + 2]), UInt32(bytes[offset + 3]))
+                        offset += 4
                     }
                 }
-                let count = (bottom - top) * (right - left)
-                let red = UInt8((redSum + count / 2) / count)
-                let green = UInt8((greenSum + count / 2) / count)
-                let blue = UInt8((blueSum + count / 2) / count)
-                let alpha = UInt8((alphaSum + count / 2) / count)
-                for y in top..<bottom {
-                    for x in left..<right {
-                        let offset = (y * width + x) * 4
-                        bytes[offset] = red
-                        bytes[offset + 1] = green
-                        bytes[offset + 2] = blue
-                        bytes[offset + 3] = alpha
+
+                let half = count / 2
+                let red = UInt32((sum[0] + half) / count)
+                let green = UInt32((sum[1] + half) / count)
+                let blue = UInt32((sum[2] + half) / count)
+                let alpha = UInt32((sum[3] + half) / count)
+                var pattern: UInt32 = (red | (green << 8) | (blue << 16) | (alpha << 24)).littleEndian
+                let fillBytes = blockWidth * 4
+                withUnsafePointer(to: &pattern) { patternPtr in
+                    for y in top..<bottom {
+                        memset_pattern4(bytes.advanced(by: y * rowBytes + left * 4), patternPtr, fillBytes)
                     }
                 }
             }

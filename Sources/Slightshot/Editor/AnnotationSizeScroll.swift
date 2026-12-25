@@ -22,7 +22,7 @@ nonisolated struct AnnotationSizeScroll {
 
     static func supports(_ tool: Tool?) -> Bool {
         guard let tool else { return false }
-        return tool != .blur && tool != .pixelate && tool != .step
+        return tool != .select && tool != .blur && tool != .pixelate && tool != .step && tool != .spotlight
     }
 
     mutating func reset() { remainder = 0; previousTool = nil }

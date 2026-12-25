@@ -1,11 +1,12 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Interop;
+using Microsoft.Win32;
 using Slightshot.Core;
 
 namespace Slightshot;
 
-internal sealed class RecordingCoordinator(Settings settings)
+internal sealed class RecordingCoordinator(Settings settings, Action<string, string>? notify = null)
 {
     private const string UnsavedReason = "An unsaved recording is open in Slightshot.";
     private static readonly TimeSpan FinalizeTimeout = TimeSpan.FromSeconds(3);
@@ -42,33 +43,30 @@ internal sealed class RecordingCoordinator(Settings settings)
         {
             CloseRecordingControls();
             session?.Dispose(); session = null; files = null;
-            MessageBox.Show($"Slightshot could not start recording.\n\n{error.Message}", "Slightshot", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (!terminating) MessageBox.Show($"Slightshot could not start recording.\n\n{error.Message}", "Slightshot", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
-    // Startup: delete leftovers from crashed sessions and offer recordings kept
-    // by an ended Windows session.
     internal void Recover(Func<RecordingDirectory, bool>? reopen = null)
     {
         var kept = RecordingDirectory.Sweep();
         if (kept.Count > 0) work = RecoverAsync(kept, reopen ?? AskToReopen);
     }
 
-    // Windows may end the session despite the cancel (critical shutdown, or
-    // "Sign out anyway") and terminate the process as soon as this returns, so
-    // only a finalized MP4 is marked to be kept for the next launch.
     internal bool KeepForSessionEnd()
     {
         if (files == null || terminating) return false;
-        if (session is { } current && current.RunAsync() is { IsCompleted: false } recording)
+        if (session is { } current)
         {
-            CloseRecordingControls(); current.Stop();
-            // The encoder completes on worker threads, so a bounded wait on the
-            // dispatcher cannot deadlock it.
             try
             {
-                if (!recording.Wait(FinalizeTimeout)) { keepWhenFinished = true; return true; }
+                if (current.TryGetRunTask() is { IsCompleted: false } recording)
+                {
+                    CloseRecordingControls(); current.Stop();
+                    if (!recording.Wait(FinalizeTimeout)) { keepWhenFinished = true; return true; }
+                }
             }
+            catch (ObjectDisposedException) { return false; }
             catch (AggregateException) { return false; }
         }
         Keep(files);
@@ -104,15 +102,12 @@ internal sealed class RecordingCoordinator(Settings settings)
     {
         foreach (var recording in kept)
         {
-            // Quitting before the user answers keeps the source for the next
-            // launch; its owner lock ends with the process.
             if (terminating) continue;
             files = recording;
             bool keep = false;
             VideoFrameSource? source = null;
             try
             {
-                // An unplayable source was cut off before its MP4 was finalized.
                 source = await OpenPlayableAsync(recording.SourcePath);
                 keep = terminating;
                 if (source == null || keep || !reopen(recording)) continue;
@@ -145,7 +140,6 @@ internal sealed class RecordingCoordinator(Settings settings)
             await source.GetFrameAsync(TimeSpan.Zero);
             return source;
         }
-        // Media Foundation reports a truncated MP4 through several exception types.
         catch (Exception error) when (error is not OperationCanceledException)
         {
             System.Diagnostics.Debug.WriteLine("Kept recording is not playable: " + error.Message);
@@ -157,7 +151,15 @@ internal sealed class RecordingCoordinator(Settings settings)
     {
         var source = opened ?? await VideoFrameSource.OpenAsync(recording.SourcePath);
         if (terminating) { source.Dispose(); return; }
-        try { editorWindow = new VideoEditorWindow(source, settings, edit => ChooseDestinationAsync(recording.SourcePath, source.Width, source.Height, edit)); }
+        try
+        {
+            editorWindow = new VideoEditorWindow(
+                source,
+                settings,
+                edit => ChooseDestinationAsync(recording.SourcePath, source.Width, source.Height, edit),
+                saveGif: edit => SaveGifAsync(recording.SourcePath, source.Width, source.Height, edit),
+                copyVideo: edit => CopyVideoAsync(recording.SourcePath, source.Width, source.Height, edit));
+        }
         catch { source.Dispose(); throw; }
         editorWindow.Show();
         BlockShutdown(editorWindow);
@@ -177,7 +179,7 @@ internal sealed class RecordingCoordinator(Settings settings)
         saveWindow = null;
         settings.RecordingQuality = quality;
         exportCancellation = new CancellationTokenSource();
-        progressWindow = new RecordingProgressWindow(() => exportCancellation?.Cancel()) { Owner = editorWindow };
+        progressWindow = new RecordingProgressWindow(() => exportCancellation?.Cancel(), "Saving MP4…") { Owner = editorWindow };
         RecordingProgressWindow currentProgress = progressWindow;
         var progress = new Progress<double>(value => { if (progressWindow == currentProgress) currentProgress.Update(value); });
         progressWindow.Show();
@@ -187,6 +189,8 @@ internal sealed class RecordingCoordinator(Settings settings)
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { System.Diagnostics.Debug.WriteLine("Could not persist recording quality: " + error.Message); }
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(proposed))!);
             await VideoAnnotationExport.SaveAsync(sourcePath, proposed, quality, width, height, edit.Annotations, exportCancellation.Token, progress, trim: edit.Trim);
+            if (settings.ShowNotification) notify?.Invoke("Recording saved", proposed);
+            if (settings.PlaySound) System.Media.SystemSounds.Asterisk.Play();
             return true;
         }
         catch (OperationCanceledException) { return false; }
@@ -197,19 +201,101 @@ internal sealed class RecordingCoordinator(Settings settings)
         }
         finally
         {
-            progressWindow.Close(); progressWindow = null;
-            exportCancellation.Dispose(); exportCancellation = null;
+            progressWindow?.Close(); progressWindow = null;
+            exportCancellation?.Dispose(); exportCancellation = null;
+        }
+    }
+
+    private async Task<bool> SaveGifAsync(string sourcePath, int width, int height, VideoEdit edit)
+    {
+        if (terminating) return false;
+        string defaultName = OutputNaming.FileName(settings.FilenameTemplate == "Screenshot {date} at {time}" ? "Recording {date} at {time}" : settings.FilenameTemplate, DateTimeOffset.Now, width, height);
+        var dialog = new SaveFileDialog
+        {
+            Title = "Save GIF",
+            FileName = defaultName + ".gif",
+            InitialDirectory = settings.SaveDirectory,
+            DefaultExt = "gif",
+            Filter = "Animated GIF (*.gif)|*.gif",
+            AddExtension = true,
+            OverwritePrompt = true
+        };
+        if (dialog.ShowDialog(editorWindow) != true || terminating) return false;
+        string destination = dialog.FileName;
+        exportCancellation = new CancellationTokenSource();
+        progressWindow = new RecordingProgressWindow(() => exportCancellation?.Cancel(), "Saving GIF…") { Owner = editorWindow };
+        RecordingProgressWindow currentProgress = progressWindow;
+        var progress = new Progress<double>(value => { if (progressWindow == currentProgress) currentProgress.Update(value); });
+        progressWindow.Show();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destination))!);
+            await GifExport.SaveAsync(sourcePath, destination, edit.Annotations, exportCancellation.Token, progress, trim: edit.Trim);
+            if (settings.ShowNotification) notify?.Invoke("GIF saved", destination);
+            if (settings.PlaySound) System.Media.SystemSounds.Asterisk.Play();
+            return true;
+        }
+        catch (OperationCanceledException) { return false; }
+        catch (Exception error)
+        {
+            if (!terminating) MessageBox.Show(editorWindow, $"The GIF could not be saved.\n\n{error.Message}", "Save GIF", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+        finally
+        {
+            progressWindow?.Close(); progressWindow = null;
+            exportCancellation?.Dispose(); exportCancellation = null;
+        }
+    }
+
+    private async Task<bool> CopyVideoAsync(string sourcePath, int width, int height, VideoEdit edit)
+    {
+        if (terminating) return false;
+        string clipDir = Path.Combine(Path.GetTempPath(), "Slightshot-Clipboard");
+        Directory.CreateDirectory(clipDir);
+        string fileName = OutputNaming.FileName("Recording {date} at {time}", DateTimeOffset.Now, width, height) + ".mp4";
+        string destination = Path.Combine(clipDir, fileName);
+        exportCancellation = new CancellationTokenSource();
+        progressWindow = new RecordingProgressWindow(() => exportCancellation?.Cancel(), "Preparing video for clipboard…") { Owner = editorWindow };
+        RecordingProgressWindow currentProgress = progressWindow;
+        var progress = new Progress<double>(value => { if (progressWindow == currentProgress) currentProgress.Update(value); });
+        progressWindow.Show();
+        try
+        {
+            await VideoAnnotationExport.SaveAsync(sourcePath, destination, settings.RecordingQuality, width, height, edit.Annotations, exportCancellation.Token, progress, trim: edit.Trim);
+            ClipboardHelper.SetFileDropWithRetry(destination);
+            notify?.Invoke("Video copied to clipboard", "Paste directly into Slack, Discord, Teams or GitHub.");
+            if (settings.PlaySound) System.Media.SystemSounds.Asterisk.Play();
+            return true;
+        }
+        catch (OperationCanceledException) { return false; }
+        catch (Exception error)
+        {
+            if (!terminating) MessageBox.Show(editorWindow, $"Could not copy the video.\n\n{error.Message}", "Copy recording", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+        finally
+        {
+            progressWindow?.Close(); progressWindow = null;
+            exportCancellation?.Dispose(); exportCancellation = null;
         }
     }
 
     internal async Task ShutdownAsync()
     {
-        terminating = true; CloseRecordingControls(); saveWindow?.Close(); exportCancellation?.Cancel(); session?.Abort(); editorWindow?.CloseForShutdown();
-        if (work != null) await work;
+        terminating = true;
+        CloseRecordingControls();
+        try { saveWindow?.Close(); } catch (InvalidOperationException) { }
+        exportCancellation?.Cancel();
+        session?.Abort();
+        editorWindow?.CloseForShutdown();
+        if (work != null)
+        {
+            // Bound wait so an orphaned modal dialog cannot hang app shutdown indefinitely.
+            await Task.WhenAny(work, Task.Delay(TimeSpan.FromSeconds(5)));
+        }
     }
 
-    // The reason is shown in Windows' sign-out screen while this window is
-    // open; it is released with the window.
     private static void BlockShutdown(Window window)
     {
         if (!RecordingNative.ShutdownBlockReasonCreate(new WindowInteropHelper(window).Handle, UnsavedReason))

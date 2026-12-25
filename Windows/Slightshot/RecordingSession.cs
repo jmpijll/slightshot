@@ -11,11 +11,12 @@ using Slightshot.Core;
 namespace Slightshot;
 
 // Windows' media pipeline requests one limited-range BT.709 NV12 frame at a
-// time. One BGRA capture scratch is converted before submission; only NV12
-// sample storage stays rented until Processed. Capture has no frame backlog.
+// time. GDI capture converts straight from its DIB pointer into the rented NV12
+// frame without a 33 MB intermediate BGRA copy; custom delegates still work.
 internal sealed class RecordingSession : IDisposable
 {
-    private readonly Action<byte[]> captureFrame;
+    private readonly Action<byte[]>? captureBgra;
+    private readonly Action<Span<byte>>? captureNv12;
     private IDisposable? captureResource;
     private readonly RecordingFrameBuffers frameBuffers;
     private byte[]? capturePixels;
@@ -37,17 +38,22 @@ internal sealed class RecordingSession : IDisposable
     internal string SourcePath => Files.SourcePath;
     internal int Width { get; }
     internal int Height { get; }
-    // Captured source area in display points; an odd-sized selection loses its last pixel column or row.
     internal RectD Bounds { get; private init; }
     internal TimeSpan Duration => clock.Elapsed;
     internal event Action? Started;
 
     internal RecordingSession(int width, int height, Action<byte[]> captureFrame, IDisposable? captureResource = null)
+        : this(width, height, captureFrame, null, captureResource) { }
+
+    private RecordingSession(int width, int height, Action<byte[]>? captureBgra, Action<Span<byte>>? captureNv12, IDisposable? captureResource)
     {
         if (width <= 0 || height <= 0 || (width & 1) != 0 || (height & 1) != 0) throw new ArgumentOutOfRangeException(nameof(width));
-        Width = width; Height = height; this.captureFrame = captureFrame; this.captureResource = captureResource;
+        Width = width; Height = height;
+        this.captureBgra = captureBgra;
+        this.captureNv12 = captureNv12;
+        this.captureResource = captureResource;
         int area = checked(width * height);
-        capturePixels = new byte[checked(area * 4)];
+        if (captureNv12 == null) capturePixels = new byte[checked(area * 4)];
         frameBuffers = new(checked(area + area / 2));
         Files = RecordingDirectory.Create();
     }
@@ -57,18 +63,31 @@ internal sealed class RecordingSession : IDisposable
         RectD region = selection.ToPixels(display.Scale, display.Scale, display.PixelWidth, display.PixelHeight);
         var geometry = RecordingGeometry.Create((int)region.Width, (int)region.Height, nativeResolution ? (int)region.Width : (int)Math.Ceiling(selection.Width), nativeResolution ? (int)region.Height : (int)Math.Ceiling(selection.Height));
         var capture = new GdiRecordingCapture(display.Left + (int)region.X, display.Top + (int)region.Y, geometry, includeCursor);
-        try { return new(geometry.Width, geometry.Height, capture.Capture, capture) { Bounds = new(region.X / display.Scale, region.Y / display.Scale, geometry.SourceWidth / display.Scale, geometry.SourceHeight / display.Scale) }; }
+        try
+        {
+            return new(geometry.Width, geometry.Height, null, capture.CaptureToNv12, capture)
+            {
+                Bounds = new(region.X / display.Scale, region.Y / display.Scale, geometry.SourceWidth / display.Scale, geometry.SourceHeight / display.Scale)
+            };
+        }
         catch { capture.Dispose(); throw; }
+    }
+
+    internal Task? TryGetRunTask()
+    {
+        lock (lifetime) return disposed ? null : completion;
     }
 
     internal Task RunAsync()
     {
         lock (lifetime) { ObjectDisposedException.ThrowIf(disposed, this); return completion ??= Task.Run(EncodeAsync); }
     }
+
     internal void Stop()
     {
         lock (lifetime) { if (disposed) return; Interlocked.Exchange(ref stopping, 1); stopSignal.Cancel(); }
     }
+
     internal void Abort()
     {
         lock (lifetime) { if (disposed) return; Stop(); abortSignal.Cancel(); }
@@ -106,9 +125,6 @@ internal sealed class RecordingSession : IDisposable
                 drained = activeCallbacks == 0 ? Task.CompletedTask : (callbacksDrained = new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
             }
             source.Starting -= SourceStarting; source.SampleRequested -= SampleRequested;
-            // Cancellation can complete the native operation before a deferral
-            // finishes. Stop wakes pacing, semaphore and buffer waits; account
-            // for every admitted callback before releasing capture resources.
             await drained;
             frameBuffers.Dispose();
             capturePixels = null;
@@ -146,13 +162,19 @@ internal sealed class RecordingSession : IDisposable
             if (due > TimeSpan.Zero) await Task.Delay(due, stopSignal.Token);
             if (Volatile.Read(ref stopping) != 0) return;
             frame = await frameBuffers.RentAsync(stopSignal.Token);
-            // The samples semaphore serializes this scratch. Native samples
-            // retain their separate NV12 leases, never the mutable BGRA input.
-            var captured = capturePixels ?? throw new ObjectDisposedException(nameof(RecordingSession));
-            captureFrame(captured);
-            if (Volatile.Read(ref stopping) != 0) return;
-            BgraToNv12.Convert(captured, frame.Pixels, Width, Height);
-            if (Volatile.Read(ref stopping) != 0) return;
+            if (captureNv12 != null)
+            {
+                captureNv12(frame.Pixels);
+                if (Volatile.Read(ref stopping) != 0) return;
+            }
+            else
+            {
+                var captured = capturePixels ?? throw new ObjectDisposedException(nameof(RecordingSession));
+                captureBgra!(captured);
+                if (Volatile.Read(ref stopping) != 0) return;
+                BgraToNv12.Convert(captured, frame.Pixels, Width, Height);
+                if (Volatile.Read(ref stopping) != 0) return;
+            }
             long timestamp = frames == 0 ? 0 : Math.Max(nextTimestamp, clock.Elapsed.Ticks);
             sample = MediaStreamSample.CreateFromBuffer(frame.Pixels.AsBuffer(), TimeSpan.FromTicks(timestamp));
             sample.Duration = TimeSpan.FromTicks(TimeSpan.TicksPerSecond / 30);
@@ -165,8 +187,6 @@ internal sealed class RecordingSession : IDisposable
             };
             sample.Processed += processed;
             args.Request.Sample = sample;
-            // Only Processed may return a submitted frame. A late callback after
-            // shutdown drops its storage instead of reopening the closed pool.
             frame = null;
             frames++; nextTimestamp = timestamp + sample.Duration.Ticks;
         }
@@ -193,8 +213,6 @@ internal sealed class RecordingSession : IDisposable
 
     public void Dispose()
     {
-        // Only call after RunAsync has completed: neither media nor capture keeps
-        // a handle to the source file when its temporary directory is removed.
         lock (lifetime)
         {
             if (disposed) return;
@@ -209,8 +227,6 @@ internal sealed class RecordingSession : IDisposable
     }
 }
 
-// One recording's temporary files. The owner lock marks the directory as live
-// while this process holds it; a crash or forced sign-out releases the lock.
 internal sealed class RecordingDirectory : IDisposable
 {
     private FileStream? owner;
@@ -229,10 +245,8 @@ internal sealed class RecordingDirectory : IDisposable
         catch { Delete(path); throw; }
     }
 
-    // Marks the source to survive a session end so the next launch offers it again.
     internal void Keep() => File.WriteAllBytes(KeepPath, []);
 
-    // Deletes leftovers whose owner is gone and adopts kept recordings.
     internal static List<RecordingDirectory> Sweep()
     {
         var kept = new List<RecordingDirectory>();
@@ -247,7 +261,6 @@ internal sealed class RecordingDirectory : IDisposable
                 RecordingOwner status;
                 try { owner = Lock(path, FileMode.Open); status = RecordingOwner.Exited; }
                 catch (FileNotFoundException) { status = RecordingOwner.Missing; }
-                // A sharing violation means another live process holds the lock.
                 catch (IOException) { status = RecordingOwner.Running; }
                 bool keep = File.Exists(Path.Combine(path, RecordingDirectories.KeepFile)) && File.Exists(Path.Combine(path, "source.mp4"));
                 switch (RecordingDirectories.Classify(status, keep, DateTime.UtcNow - Directory.GetCreationTimeUtc(path)))

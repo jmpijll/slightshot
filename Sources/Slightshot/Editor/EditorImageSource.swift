@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import UniformTypeIdentifiers
 
 /// Frozen pixels and their mapping to editor points, independent of a monitor.
 struct EditorImageSource {
@@ -31,9 +32,22 @@ struct EditorImageSource {
 }
 
 enum ClipboardImage {
+    static let supportedTypes: [NSPasteboard.PasteboardType] = [
+        .png,
+        .tiff,
+        NSPasteboard.PasteboardType(UTType.heic.identifier),
+        NSPasteboard.PasteboardType(UTType.jpeg.identifier),
+        NSPasteboard.PasteboardType(UTType.webP.identifier),
+    ]
+
+    /// Fast check without decoding pixels, used to enable/disable menu items.
+    static func hasImage(in pasteboard: NSPasteboard = .general) -> Bool {
+        pasteboard.availableType(from: supportedTypes) != nil
+    }
+
     /// Read only explicit image representations. File URLs must never open files.
     static func read(from pasteboard: NSPasteboard = .general) -> CGImage? {
-        for type in [NSPasteboard.PasteboardType.png, .tiff] {
+        for type in supportedTypes {
             guard let data = pasteboard.data(forType: type),
                   let source = CGImageSourceCreateWithData(data as CFData, nil),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }

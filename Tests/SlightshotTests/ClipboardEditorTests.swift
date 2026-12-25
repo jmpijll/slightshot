@@ -213,6 +213,48 @@ struct ClipboardEditorTests {
 }
 
 @MainActor
+private final class ClipboardReviewPasteboard {
+    private let board: NSPasteboard
+    private let original: [NSPasteboardItem]
+    private let originalCount: Int
+    private var ownedCount: Int?
+
+    init(board: NSPasteboard) {
+        self.board = board
+        originalCount = board.changeCount
+        original = (board.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types {
+                if let data = item.data(forType: type) { copy.setData(data, forType: type) }
+            }
+            return copy
+        }
+    }
+
+    var ownsCurrentContents: Bool { ownedCount == board.changeCount }
+
+    func seed(_ png: Data) -> Bool {
+        guard board.changeCount == originalCount else { return false }
+        board.clearContents()
+        board.setData(png, forType: .png)
+        ownedCount = board.changeCount
+        return true
+    }
+
+    func acceptReviewExport(_ png: Data, wasOwned: Bool) {
+        guard wasOwned, board.data(forType: .png) == png else { return }
+        ownedCount = board.changeCount
+    }
+
+    func restoreIfOwned() {
+        guard ownsCurrentContents else { return }
+        board.clearContents()
+        if !original.isEmpty { board.writeObjects(original) }
+        ownedCount = nil
+    }
+}
+
+@MainActor
 private final class ClipboardTestPresentation: OverlayPresentation {
     var view: OverlayView?
     var visible = false

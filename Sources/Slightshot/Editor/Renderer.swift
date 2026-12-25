@@ -1,16 +1,22 @@
 import AppKit
 
 enum Renderer {
+    /// Preserves wide-gamut named color spaces (e.g. Display P3) from captured
+    /// displays while falling back to sRGB for uncalibrated buffers.
+    nonisolated static func outputColorSpace(for image: CGImage) -> CGColorSpace {
+        if let space = image.colorSpace, space.model == .rgb, space.supportsOutput,
+           space.isWideGamutRGB || space.name == CGColorSpace.displayP3 {
+            return space
+        }
+        return CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    }
+
     /// Flattens the frozen screenshot plus its annotations into a single image.
     ///
     /// The bitmap context is built in *pixels*, then transformed so that drawing
     /// happens in the same flipped, top-left-origin point space the overlay view
     /// uses. That way `Annotation.draw()` is shared verbatim between the live
     /// canvas and the export, and there is no second code path to keep in sync.
-    static func flatten(display: CapturedDisplay, selection: CGRect, annotations: [Annotation]) -> CGImage? {
-        flatten(image: display.image, scale: display.scale, selection: selection.pixelAligned, annotations: annotations)
-    }
-
     static func flatten(image: CGImage, scale: CGFloat, selection: CGRect, annotations: [Annotation]) -> CGImage? {
         let pixels = selectionPixels(image: image, scale: scale, selection: selection)
         let rect = CGRect(x: pixels.minX / scale, y: pixels.minY / scale,
@@ -22,19 +28,21 @@ enum Renderer {
         let pixelHeight = base.height
         guard pixelWidth > 0, pixelHeight > 0 else { return nil }
 
+        let space = outputColorSpace(for: image)
         guard let context = CGContext(
             data: nil, width: pixelWidth, height: pixelHeight,
             bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            space: space,
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         ) else { return nil }
 
         context.interpolationQuality = .high
         context.draw(base, in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
 
+        var contextModified = base.colorSpace?.name != space.name
         for annotation in annotations {
             if annotation.rasterEffect != nil {
-                guard let source = context.makeImage() else { return nil }
+                guard let source = contextModified ? context.makeImage() : base else { return nil }
                 if let patch = effectPatch(annotation, source: source, selection: rect, scale: scale) {
                     let destination = CGRect(x: patch.pixels.minX, y: CGFloat(pixelHeight) - patch.pixels.maxY,
                                              width: patch.pixels.width, height: patch.pixels.height)
@@ -42,6 +50,7 @@ enum Renderer {
                     context.setBlendMode(.copy)
                     context.draw(patch.image, in: destination)
                     context.restoreGState()
+                    contextModified = true
                 } else if let effect = annotation.rasterEffect,
                           effect.rect.intersection(rect).width >= 1, effect.rect.intersection(rect).height >= 1 {
                     return nil // Never export the unmodified pixels if an effect fails.
@@ -60,6 +69,7 @@ enum Renderer {
             NSGraphicsContext.restoreGraphicsState()
 
             context.restoreGState()
+            contextModified = true
         }
 
         return context.makeImage()
@@ -101,9 +111,13 @@ enum Renderer {
         return (image, pixels)
     }
 
-    /// Encodes to the user's chosen container format.
-    static func encode(_ image: CGImage, as format: ImageFormat, quality: Double) -> Data? {
+    /// Encodes to the user's chosen container format, setting logical point size
+    /// so Retina captures embed accurate DPI metadata (e.g. 144 DPI at 2×).
+    static func encode(_ image: CGImage, as format: ImageFormat, quality: Double, scale: CGFloat = 1) -> Data? {
         let rep = NSBitmapImageRep(cgImage: image)
+        if scale.isFinite, scale > 1 {
+            rep.size = NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+        }
         switch format {
         case .png:
             return rep.representation(using: .png, properties: [:])

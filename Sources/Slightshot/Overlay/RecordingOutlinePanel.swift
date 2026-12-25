@@ -1,10 +1,17 @@
 import AppKit
 
-/// A click-through boundary that stays visible while the selected screen is live.
-/// ScreenCaptureKit excludes this panel along with every other Slightshot window.
+/// A click-through boundary sized tightly around the recording selection so it
+/// never allocates a full-screen backing store. ScreenCaptureKit excludes this
+/// panel along with every other Slightshot window.
 final class RecordingOutlinePanel: NSPanel {
     init(screen: NSScreen, selection: CGRect) {
-        super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
+        let panelFrame = CGRect(
+            x: screen.frame.minX + selection.minX,
+            y: screen.frame.maxY - selection.maxY,
+            width: selection.width,
+            height: selection.height
+        )
+        super.init(contentRect: panelFrame, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         isOpaque = false
@@ -14,8 +21,7 @@ final class RecordingOutlinePanel: NSPanel {
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         hidesOnDeactivate = false
-        contentView = RecordingOutlineView(frame: CGRect(origin: .zero, size: screen.frame.size),
-                                           selection: selection)
+        contentView = RecordingOutlineView(frame: CGRect(origin: .zero, size: panelFrame.size))
         setAccessibilityElement(false)
     }
 
@@ -24,11 +30,9 @@ final class RecordingOutlinePanel: NSPanel {
 }
 
 private final class RecordingOutlineView: NSView {
-    private let selection: CGRect
     override var isFlipped: Bool { true }
 
-    init(frame: CGRect, selection: CGRect) {
-        self.selection = selection
+    override init(frame: CGRect) {
         super.init(frame: frame)
         setAccessibilityElement(false)
     }
@@ -43,8 +47,11 @@ private final class RecordingOutlineView: NSView {
     }
 
     private func fillRing(inset: CGFloat, width: CGFloat, color: NSColor) {
-        let path = NSBezierPath(rect: selection.insetBy(dx: inset, dy: inset))
-        path.appendRect(selection.insetBy(dx: inset + width, dy: inset + width))
+        let outer = bounds.insetBy(dx: inset, dy: inset)
+        let inner = bounds.insetBy(dx: inset + width, dy: inset + width)
+        guard !outer.isNull, !outer.isEmpty else { return }
+        let path = NSBezierPath(rect: outer)
+        if !inner.isNull, !inner.isEmpty { path.appendRect(inner) }
         path.windingRule = .evenOdd
         color.setFill()
         path.fill()

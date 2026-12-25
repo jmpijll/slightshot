@@ -31,7 +31,7 @@ jobs:
   release:
     needs: windows
     name: Build, notarise and sign the feed
-    # Same macOS 27/Xcode toolchain as regular CI. Optional dedicated Mac runner.
+    # Same Swift 6.2/Xcode toolchain as regular CI. Optional dedicated Mac runner.
     runs-on: ${{ fromJSON(vars.MACOS_RELEASE_RUNNER || '"xcode-27"') }}
     timeout-minutes: 90
     outputs:
@@ -107,17 +107,22 @@ jobs:
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
         run: |
           umask 077
-          trap 'rm -f /tmp/certificate.p12' EXIT
-          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > /tmp/certificate.p12
+          CERT_FILE="$RUNNER_TEMP/certificate.p12"
+          trap 'rm -f "$CERT_FILE"' EXIT
+          PREVIOUS_KEYCHAIN="$(security default-keychain -d user 2>/dev/null | tr -d '[:space:]"' || true)"
+          if [[ -n "$PREVIOUS_KEYCHAIN" ]]; then
+            echo "PREVIOUS_KEYCHAIN=$PREVIOUS_KEYCHAIN" >> "$GITHUB_ENV"
+          fi
+          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$CERT_FILE"
           security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
           security default-keychain -s build.keychain
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
           security set-keychain-settings -t 3600 -u build.keychain
-          security import /tmp/certificate.p12 -k build.keychain \
+          security import "$CERT_FILE" -k build.keychain \
             -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: \
             -s -k "$KEYCHAIN_PASSWORD" build.keychain
-          rm -f /tmp/certificate.p12
+          rm -f "$CERT_FILE"
           security find-identity -v -p codesigning
 
       - name: Build and sign the app
@@ -174,12 +179,21 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           SPARKLE_VERSION=2.10.0
+          PACKAGE_SPARKLE="$(sed -nE 's/.*Sparkle", exact: "([^"]+)".*/\1/p' Package.swift)"
+          if [[ "$PACKAGE_SPARKLE" != "$SPARKLE_VERSION" ]]; then
+            echo "::error::SPARKLE_VERSION ($SPARKLE_VERSION) does not match Package.swift ($PACKAGE_SPARKLE)."
+            exit 1
+          fi
           # GitHub's published digest for the official Sparkle-2.10.0.tar.xz asset.
           SPARKLE_SHA256=c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c
-          curl -fsSL -o /tmp/sparkle.tar.xz \
+          SPARKLE_ARCHIVE="$RUNNER_TEMP/sparkle.tar.xz"
+          SPARKLE_DIR="$RUNNER_TEMP/sparkle"
+          SPARKLE_KEY="$RUNNER_TEMP/sparkle_key"
+          curl -fsSL -o "$SPARKLE_ARCHIVE" \
             "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz"
-          echo "$SPARKLE_SHA256  /tmp/sparkle.tar.xz" | shasum -a 256 -c -
-          mkdir -p /tmp/sparkle && tar -xf /tmp/sparkle.tar.xz -C /tmp/sparkle
+          echo "$SPARKLE_SHA256  $SPARKLE_ARCHIVE" | shasum -a 256 -c -
+          rm -rf "$SPARKLE_DIR" && mkdir -p "$SPARKLE_DIR"
+          tar -xf "$SPARKLE_ARCHIVE" -C "$SPARKLE_DIR"
 
           mkdir -p dist
           cp "build/Slightshot-${VERSION}.dmg" dist/
@@ -190,13 +204,13 @@ jobs:
           echo "base=$(git rev-parse FETCH_HEAD:public/appcast.xml)" >> "$GITHUB_OUTPUT"
 
           umask 077
-          trap 'rm -f /tmp/sparkle_key' EXIT
-          printf '%s' "$SPARKLE_PRIVATE_KEY" > /tmp/sparkle_key
-          /tmp/sparkle/bin/generate_appcast \
-            --ed-key-file /tmp/sparkle_key \
+          trap 'rm -f "$SPARKLE_KEY"' EXIT
+          printf '%s' "$SPARKLE_PRIVATE_KEY" > "$SPARKLE_KEY"
+          "$SPARKLE_DIR/bin/generate_appcast" \
+            --ed-key-file "$SPARKLE_KEY" \
             --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/" \
             dist
-          rm -f /tmp/sparkle_key
+          rm -f "$SPARKLE_KEY"
           cat dist/appcast.xml
 
       - name: Verify the appcast signature
@@ -257,7 +271,11 @@ jobs:
       - name: Remove signing credentials
         if: always()
         run: |
-          rm -f /tmp/certificate.p12 /tmp/sparkle_key
+          rm -rf "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/sparkle_key" \
+                 "$RUNNER_TEMP/sparkle.tar.xz" "$RUNNER_TEMP/sparkle"
+          if [[ -n "${PREVIOUS_KEYCHAIN:-}" ]]; then
+            security default-keychain -s "$PREVIOUS_KEYCHAIN" 2>/dev/null || true
+          fi
           security delete-keychain build.keychain 2>/dev/null || true
 
   # Publishes only the artifacts verified above. Rerunning this failed job reuses

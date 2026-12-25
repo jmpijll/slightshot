@@ -24,16 +24,13 @@ internal sealed class VideoRenderWorker : IDisposable
     private readonly Thread thread;
     private readonly TaskCompletionSource<Dispatcher> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private VideoPixelCompositor? compositor;
+
     internal VideoRenderWorker()
     {
         thread = new Thread(() => { ready.SetResult(Dispatcher.CurrentDispatcher); Dispatcher.Run(); }) { IsBackground = true, Name = "Slightshot video compositor" };
         thread.SetApartmentState(ApartmentState.STA); thread.Start();
     }
-    internal async Task<BitmapSource> RenderAsync(BitmapSource frame, TimeSpan position, IReadOnlyList<TimedAnnotation> annotations, CancellationToken cancellation)
-    {
-        var dispatcher = await ready.Task.ConfigureAwait(false);
-        return await dispatcher.InvokeAsync(() => VideoAnnotationRenderer.Render(frame, position, annotations), DispatcherPriority.Background, cancellation).Task.ConfigureAwait(false);
-    }
+
     internal async Task ComposeAsync(byte[] pixels, int width, int height, TimeSpan position, IReadOnlyList<TimedAnnotation> annotations, CancellationToken cancellation)
     {
         var dispatcher = await ready.Task.ConfigureAwait(false);
@@ -43,11 +40,9 @@ internal sealed class VideoRenderWorker : IDisposable
             compositor.Render(pixels, position, annotations, cancellation);
         }, DispatcherPriority.Background, cancellation).Task.ConfigureAwait(false);
     }
+
     public void Dispose()
     {
-        // Cancellation or a failed destination can happen before the render
-        // thread starts. Wait for its dispatcher before requesting shutdown;
-        // joining first would strand a freshly started Dispatcher.Run loop.
         var dispatcher = ready.Task.GetAwaiter().GetResult();
         dispatcher.Invoke(() => compositor?.Dispose());
         dispatcher.BeginInvokeShutdown(DispatcherPriority.Background);

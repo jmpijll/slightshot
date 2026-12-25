@@ -48,6 +48,8 @@ final class Settings {
             Key.captureArea: KeyCombo.captureArea.storageValue,
             Key.saveFullScreen: KeyCombo.saveFullScreen.storageValue,
             Key.copyFullScreen: KeyCombo.copyFullScreen.storageValue,
+            Key.delayedCaptureHotKey: KeyCombo.none.storageValue,
+            Key.delayedCaptureSeconds: 5,
             Key.imageFormat: ImageFormat.png.rawValue,
             Key.jpegQuality: 0.9,
             Key.recordingQuality: RecordingQuality.balanced.rawValue,
@@ -65,6 +67,10 @@ final class Settings {
             Key.defaultAction: DefaultAction.copy.rawValue,
             Key.captureCursor: false,
             Key.retinaScale: true,
+            Key.recordMicrophone: false,
+            Key.recordSystemAudio: false,
+            Key.record60FPS: false,
+            Key.highlightClicks: false,
         ])
     }
 
@@ -72,6 +78,8 @@ final class Settings {
         static let captureArea = "hotkey.captureArea"
         static let saveFullScreen = "hotkey.saveFullScreen"
         static let copyFullScreen = "hotkey.copyFullScreen"
+        static let delayedCaptureHotKey = "hotkey.delayedCapture"
+        static let delayedCaptureSeconds = "capture.delayedSeconds"
         static let imageFormat = "output.format"
         static let jpegQuality = "output.jpegQuality"
         static let recordingQuality = "output.recordingQuality"
@@ -90,6 +98,10 @@ final class Settings {
         static let defaultAction = "overlay.defaultAction"
         static let captureCursor = "capture.includeCursor"
         static let retinaScale = "capture.retinaScale"
+        static let recordMicrophone = "recording.microphone"
+        static let recordSystemAudio = "recording.systemAudio"
+        static let record60FPS = "recording.60fps"
+        static let highlightClicks = "recording.highlightClicks"
     }
 
     // MARK: - Hotkeys
@@ -106,6 +118,10 @@ final class Settings {
         get { combo(Key.copyFullScreen, fallback: .copyFullScreen) }
         set { setCombo(newValue, Key.copyFullScreen) }
     }
+    var delayedCaptureHotKey: KeyCombo {
+        get { combo(Key.delayedCaptureHotKey, fallback: .none) }
+        set { setCombo(newValue, Key.delayedCaptureHotKey) }
+    }
 
     private func combo(_ key: String, fallback: KeyCombo) -> KeyCombo {
         access(keyPath: \.hotKeyRevision)
@@ -121,7 +137,7 @@ final class Settings {
         onHotKeysChanged?()
     }
 
-    /// Bumped on every hotkey mutation so observers re-read all three combos.
+    /// Bumped on every hotkey mutation so observers re-read all hotkey combos.
     @ObservationIgnored private var hotKeyRevisionStorage: UInt64 = 0
     var hotKeyRevision: UInt64 { hotKeyRevisionStorage }
 
@@ -206,7 +222,7 @@ final class Settings {
         set { set(newValue.rawValue, Key.defaultAction) }
     }
 
-    // MARK: - Capture & feedback
+    // MARK: - Capture, recording & feedback
 
     var captureCursor: Bool {
         get { bool(Key.captureCursor) }
@@ -215,6 +231,30 @@ final class Settings {
     var retinaScale: Bool {
         get { bool(Key.retinaScale) }
         set { set(newValue, Key.retinaScale) }
+    }
+    var delayedCaptureSeconds: Int {
+        get {
+            access(keyPath: \.revision)
+            let value = defaults.integer(forKey: Key.delayedCaptureSeconds)
+            return [3, 5, 10].contains(value) ? value : 5
+        }
+        set { set(newValue, Key.delayedCaptureSeconds) }
+    }
+    var recordMicrophone: Bool {
+        get { bool(Key.recordMicrophone) }
+        set { set(newValue, Key.recordMicrophone) }
+    }
+    var recordSystemAudio: Bool {
+        get { bool(Key.recordSystemAudio) }
+        set { set(newValue, Key.recordSystemAudio) }
+    }
+    var record60FPS: Bool {
+        get { bool(Key.record60FPS) }
+        set { set(newValue, Key.record60FPS) }
+    }
+    var highlightClicks: Bool {
+        get { bool(Key.highlightClicks) }
+        set { set(newValue, Key.highlightClicks) }
     }
     var playSound: Bool {
         get { bool(Key.playSound) }

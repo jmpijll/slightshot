@@ -1,27 +1,53 @@
 import AppKit
 
 /// Everything drawn above the dimmed screenshot: annotations, the selection
-/// outline with its handles, the size badge and the first-run hint.
+/// outline with its handles, the window snap outline, the size badge, and the hint.
 ///
 /// Flipped, so its coordinate space matches `Annotation` and the exporter.
 final class CanvasView: NSView {
     var sourceImage: CGImage? { didSet { invalidateComposite() } }
     var imageScale: CGFloat = 1 { didSet { invalidateComposite() } }
     var selection: CGRect? { didSet { invalidateComposite(); updateSourceVisibility() } }
+    var snapRect: CGRect? {
+        didSet {
+            if oldValue != snapRect { needsDisplay = true }
+        }
+    }
+    var selectedAnnotationID: UUID? {
+        didSet {
+            if oldValue != selectedAnnotationID { needsDisplay = true }
+        }
+    }
     var annotations: [Annotation] = [] { didSet { invalidateComposite(); updateSourceVisibility() } }
     var liveAnnotation: Annotation? {
-        didSet { livePatchIsValid = false; needsDisplay = true; updateSourceVisibility() }
+        didSet {
+            livePatchIsValid = false
+            updateSourceVisibility()
+            // Fast targeted invalidation for vector shapes; full redraw for spotlight or raster.
+            if let old = oldValue, let current = liveAnnotation,
+               old.rasterEffect == nil, current.rasterEffect == nil,
+               !isFullCanvas(old), !isFullCanvas(current) {
+                let dirty = old.dirtyBounds.union(current.dirtyBounds).insetBy(dx: -4, dy: -4)
+                setNeedsDisplay(dirty)
+            } else {
+                needsDisplay = true
+            }
+        }
     }
     var onSourceVisibilityChanged: ((CGRect?) -> Void)?
     private func updateSourceVisibility() {
         let hasRaster = annotations.contains { $0.rasterEffect != nil } || liveAnnotation?.rasterEffect != nil
         onSourceVisibilityChanged?(hasRaster ? selection : nil)
     }
+    private func isFullCanvas(_ annotation: Annotation) -> Bool {
+        if case .spotlight = annotation.shape { return true }
+        return false
+    }
+
     private var committedImage: CGImage?
     private var compositeIsValid = false
     private var livePatch: (image: CGImage, pixels: CGRect)?
     private var livePatchIsValid = false
-    var accent: NSColor = .systemRed
     var alignSelectionToPoints = true
     var dimensionScale: CGFloat = 1
     var showDimensions = true
@@ -34,10 +60,14 @@ final class CanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         if let selection, selection.width > 0, selection.height > 0 {
             drawAnnotations(clippedTo: selection)
+            drawSelectedAnnotationOverlay(clippedTo: selection)
             drawOutline(selection)
             if showDimensions { drawSizeBadge(for: selection) }
-        } else if showHint {
-            drawHint()
+        } else {
+            if let snapRect, snapRect.width > 0, snapRect.height > 0 {
+                drawSnapOutline(snapRect)
+            }
+            if showHint { drawHint() }
         }
     }
 
@@ -96,6 +126,43 @@ final class CanvasView: NSView {
             NSColor.black.setFill()
             NSBezierPath(rect: effect.rect).fill()
         }
+    }
+
+    private func drawSelectedAnnotationOverlay(clippedTo selection: CGRect) {
+        guard let id = selectedAnnotationID,
+              let annotation = annotations.first(where: { $0.id == id }) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSBezierPath(rect: selection.insetBy(dx: -8, dy: -8)).setClip()
+
+        let box = annotation.selectionBounds.insetBy(dx: -2 / viewingZoom, dy: -2 / viewingZoom)
+        let dash = NSBezierPath(rect: box)
+        dash.lineWidth = 1.25 / viewingZoom
+        dash.setLineDash([4 / viewingZoom, 3 / viewingZoom], count: 2, phase: 0)
+        NSColor.controlAccentColor.setStroke()
+        dash.stroke()
+
+        if annotation.isResizable {
+            let corners: [SelectionHandle] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
+            for handle in corners {
+                let rect = handle.drawRect(in: annotation.selectionBounds, zoom: viewingZoom)
+                NSColor.white.setFill()
+                NSBezierPath(ovalIn: rect).fill()
+                NSColor.controlAccentColor.setStroke()
+                let ring = NSBezierPath(ovalIn: rect)
+                ring.lineWidth = 1.25 / viewingZoom
+                ring.stroke()
+            }
+        }
+    }
+
+    private func drawSnapOutline(_ rect: CGRect) {
+        NSColor.controlAccentColor.withAlphaComponent(0.14).setFill()
+        NSBezierPath(rect: rect).fill()
+        let border = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1))
+        border.lineWidth = 2
+        NSColor.controlAccentColor.withAlphaComponent(0.9).setStroke()
+        border.stroke()
     }
 
     private func drawImage(_ image: CGImage, in rect: CGRect, replacing: Bool = false) {

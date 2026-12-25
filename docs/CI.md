@@ -1,74 +1,95 @@
 # Builds and runners
 
-Regular CI produces a Mac review DMG and Windows review packages. Windows
-artifacts include self-contained portable x64/ARM64 apps and setup installers,
-plus native rendering, recording and installer evidence. Each portable app
-artifact opens to one `Slightshot.exe`, with its runtime bundled. The
-`Slightshot-windows-installers` artifact contains the x64 and ARM64 setup packages.
-Download these under **Artifacts** on a successful workflow run. Review artifacts
-are retained for seven days on Mac and Windows. Mac review builds are explicitly
-ad-hoc signed and not notarised; Windows packages are unsigned previews.
-Review builds do not update the public release or Sparkle feed.
+Regular CI builds and checks macOS, Windows, and shared packaging scripts on
+every push to `main` and every pull request. Review artifacts are retained for
+seven days and never modify public releases or the Sparkle update feed.
 
-Ad-hoc Mac review builds omit Hardened Runtime because their app and embedded
-frameworks have no Team ID for library validation. CI invokes the assembled
-app's `--verify-runtime-linkage` check to catch loader failures before packaging;
-this check exits without creating windows, requesting permissions or owning a
-capture session. Developer ID release builds retain Hardened Runtime and secure
-timestamps. See the [before/after loader check](review/mac-review-launch/README.md).
+## Workflows
 
-The Mac job uses the existing `xcode-27` runner because the app requires macOS 27. Native Windows rendering and recording tests stay on `windows-latest`. Linux can run actionlint on the workflows, ShellCheck on `Scripts/*.sh`, the release-gate tests, Windows core geometry/raster checks and a Windows cross-build; it cannot build/notarise a native Mac DMG or execute WPF.
+### Portable checks (Linux)
 
-## Windows installer checks
+Runs on `ubuntu-latest` for pull requests, or an optional self-hosted Linux
+runner configured via the `LINUX_CI_RUNNER` repository variable for trusted
+pushes and manual runs:
 
-The Windows workflow publishes each self-contained app once, then packages that
-same executable as both a portable ZIP and a per-user Inno Setup installer.
-CI downloads Inno Setup 7.1.0 from its official release, verifies a pinned SHA-256
-and a valid Authenticode signature, and installs the compiler only on the runner.
-Each setup enforces its payload's architecture and version.
+- `shellcheck` on `Scripts/*.sh` and `actionlint` across `.github/workflows/`
+- `python3 Scripts/generate_ui_icons.py --check` to ensure Swift and C# icon
+  sources match `Resources/UI/icons.json`
+- `python3 -m unittest discover -s Tests -v` for notarisation, release
+  metadata, Windows packaging, and icon catalogue tests
+- `dotnet run --project Windows/Slightshot.Core.Tests -c Release`
+- `dotnet build Windows/Slightshot -c Release` cross-compilation check
 
-Native x64 checks cover a clean installation, an upgrade from a lower-version
-payload, reinstall, downgrade rejection, refusing an install/uninstall while
-Slightshot is running, settings preservation, shortcuts, launch-at-login
-ownership and uninstall. They also exercise the installed app. Reports and logs
-are uploaded as `windows-installer-evidence`. ARM64 setup is built and inspected
-on the x64 runner; native ARM64 installation and app execution remain unverified.
-These automated checks do not replace a desktop review of the setup wizard.
-The [saved installer review](review/windows-installer/README.md) includes actual
-light/dark wizard images, the native lifecycle report and package checksums.
+### macOS (`xcode-27`)
 
-Release callers use the `release_assets` input and consume
-`Slightshot-windows-release-assets`, containing both ZIPs and both setup packages.
-Releases from 1.4.0 onward attach both setup packages and both portable ZIPs;
-1.3.0 and earlier have portable Windows downloads only.
+Builds for macOS 15.0 (Sequoia) and later using Swift 6.2+ on the `xcode-27`
+runner:
 
-## Unraid
+- Caches `.build` keyed on `Package.swift` and `Package.resolved`
+- Runs Python release/packaging tests and `generate_ui_icons.py --check`
+- Runs `swift test`
+- Builds and ad-hoc-signs `build/Slightshot.app` via `Scripts/bundle.sh`
+- Verifies `codesign --verify --deep --strict`, `plutil -lint`, and
+  `Slightshot --verify-runtime-linkage`
+- Runs `swiftlint --strict --quiet`
+- Packages and verifies an ad-hoc-signed review DMG (`Slightshot-macos-review-dmg`)
 
-Slightshot has its own `slightshot-runner` container on Unraid, registered as `slightshot-unraid-1` with `self-hosted`, `Linux`, `X64`, `slightshot-unraid` labels. Its repository variable is:
+Ad-hoc review builds omit Hardened Runtime because embedded frameworks have no
+Developer ID Team ID for library validation. `--verify-runtime-linkage` catches
+loader issues before packaging without creating windows or requesting
+permissions. Developer ID release builds retain Hardened Runtime and secure
+timestamps.
 
-```text
-LINUX_CI_RUNNER = ["self-hosted","Linux","X64","slightshot-unraid"]
-```
+### Windows (`windows-latest`)
 
-The portable job uses that variable for main pushes and manual runs. All pull-request runs use GitHub-hosted Ubuntu. Remove the variable to return all Linux work to `ubuntu-latest`. If the runner is offline while the variable is set, trusted jobs wait for it; GitHub does not automatically fail over to a hosted runner.
+Triggers on changes to `Windows/`, shared UI icons, Windows scripts, or
+`windows.yml`, and is called directly by `release.yml`:
 
-The container reuses the existing local runner image, has its own work directory, two CPUs and a 4 GiB memory limit. It has no Docker socket, all capabilities are dropped, and privilege escalation is disabled. It restarts automatically after a host restart. Existing runners are untouched. The entrypoint and work files live under `/mnt/nvme_cache/appdata/slightshot-runner`; registration files live in the container's writable layer. Recreating/deleting the container requires fresh registration; restarting it does not. Registration used a short-lived repository registration token and did not store a personal access token in the container.
+- Verifies `generate_ui_icons.py --check`, `Tests/test_windows_package.py`, and
+  `Windows/Slightshot.Core.Tests`
+- When called for a release (`release_assets: true`), enforces that
+  `Windows/Slightshot/Slightshot.csproj` `<Version>` matches the release tag
+- Builds both `Windows/Slightshot` and `Windows/Slightshot.SmokeTests` in
+  Release with warnings treated as errors
+- Runs all native UI, shortcut, single-instance, clipboard, recording, timed
+  video editor, 4K benchmark, and delayed-capture smoke tests through
+  `Slightshot.SmokeTests.exe` (smoke harnesses are never compiled into the
+  shipping `Slightshot.exe`)
+- Publishes self-contained single-file x64 and ARM64 binaries once, packages
+  each as a portable ZIP (`Scripts/package_windows.py`) and as a per-user
+  Inno Setup 7.1.0 installer (`Scripts/build_windows_installer.ps1`) using a
+  SHA-256 and Authenticode-verified compiler download
+- Verifies the extracted portable x64 `Slightshot.exe` from a path containing
+  spaces (PE architecture, `ProductVersion`, `Local\Slightshot` mutex creation,
+  and exit code `2` for unknown arguments)
+- Runs full x64 installer lifecycle checks (`Scripts/test_windows_installer.ps1`):
+  clean install, upgrade from a lower version, downgrade rejection, repair,
+  running-app guard, shortcuts, `slightshot://` URL scheme registration when
+  present, settings/capture preservation, launch-at-login ownership, and clean
+  uninstallation
 
-Do not put credentials in a workflow or runner template. A future container recreation should obtain a fresh registration token in GitHub's repository runner settings. Keep the current image available as `leep-runner:local` or replace it deliberately with an official runner version.
+ARM64 binaries and installers are cross-built and inspected on the x64 runner;
+native ARM64 desktop execution is not covered by CI.
 
-GitHub shares runners across repositories through organisations. Personal-account repositories require individual registration. This setup deliberately remains repository-specific; no organisation or repository transfer is needed.
+### Release and Pages
 
-[Standard GitHub-hosted runners for public repositories and self-hosted runners are free](https://docs.github.com/en/actions/concepts/billing-and-usage). Artifact storage has separate limits. Keeping Mac and native Windows on hosted runners therefore does not consume private-repository included minutes for this public project.
+`release.yml` orchestrates Windows validation/packaging and macOS Developer ID
+signing, Apple notarisation, ticket stapling, and Sparkle appcast generation.
+It runs on `xcode-27` (or an optional `MACOS_RELEASE_RUNNER` repository
+variable), verifies that its pinned Sparkle CLI version matches `Package.swift`,
+and validates the new appcast item's Ed25519 signature with CryptoKit against
+both `SPARKLE_PUBLIC_KEY` and the built app's `SUPublicEDKey`.
 
-## Release DMG
+Manual runs default to verification mode (`publish: false`), retaining the
+signed DMG as a seven-day artifact without publishing. Version tags (`v*`) or
+manual runs on `main` with `publish: true` run a separate `publish` job that
+publishes the GitHub release, waits for every enclosure to be publicly
+reachable over HTTPS at its exact byte length, commits `public/appcast.xml` to
+`main`, and dispatches `pages.yml`.
 
-`Release` signs and notarises the app and DMG, signs the Sparkle appcast with checksum-pinned Sparkle tools and verifies the new item's signature with both the `SPARKLE_PUBLIC_KEY` secret and the built app's `SUPublicEDKey`. Manual runs default to verification only and retain the signed DMG as a seven-day artifact. A version tag, or a manual run with **publish** enabled, also publishes a GitHub release and Sparkle feed. Publication requires a source commit contained in `main` and runs in a separate job that reuses the build's artifacts; see [RELEASING.md](RELEASING.md#publish-a-version) for the publication order and recovery. Pages deploys a feed only when every download it lists is publicly available. It uses the same `xcode-27` toolchain as regular CI. A future dedicated Mac can be selected with `MACOS_RELEASE_RUNNER`, containing a JSON runner label or label array; Linux containers are not suitable.
+`pages.yml` refuses to deploy unless `Scripts/release_metadata.py --check-downloads`
+confirms every enclosure in `public/appcast.xml` is publicly downloadable.
 
-All eight repository secrets are configured. The [signed verification run](https://github.com/jmpijll/slightshot/actions/runs/37664140165) at `2712cfe` passed certificate import, app and DMG notarisation, ticket stapling and appcast signing. Both Apple submissions were accepted. The downloaded disk image and enclosed app also passed local Gatekeeper assessment; the generated Sparkle signature verified against the embedded, existing public key. Release publication, appcast commits and Pages deployment were skipped in verification mode.
-
-See [the validation record](review/releases/signing-validation.json) for the tested source commit, artifact hash and local checks, and [RELEASING.md](RELEASING.md) for verification and publishing instructions.
-
-Each published release has a validation record of its downloaded public files
-under [review/releases](review/releases/). From 1.4.1 onward, a release folder
-such as [v1.7.0](review/releases/v1.7.0/README.md) also links the publication
-and Pages runs and the native evidence for that release.
+See [RELEASING.md](RELEASING.md) for signing secrets, publication order, and
+recovery, and [review/releases/](review/releases/) for historical published-file
+validation records.

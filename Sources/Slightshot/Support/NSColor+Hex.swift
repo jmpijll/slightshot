@@ -16,9 +16,9 @@ nonisolated extension NSColor {
 
     var hexString: String {
         let c = usingColorSpace(.sRGB) ?? self
-        let r = Int((c.redComponent * 255).rounded())
-        let g = Int((c.greenComponent * 255).rounded())
-        let b = Int((c.blueComponent * 255).rounded())
+        let r = Int((min(1, max(0, c.redComponent)) * 255).rounded())
+        let g = Int((min(1, max(0, c.greenComponent)) * 255).rounded())
+        let b = Int((min(1, max(0, c.blueComponent)) * 255).rounded())
         return String(format: "#%02X%02X%02X", r, g, b)
     }
 }

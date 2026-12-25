@@ -70,6 +70,11 @@ nonisolated struct KeyCombo: Equatable, Hashable, Sendable {
     /// keyboard layout so that non-US layouts show the right character.
     static func keyName(for keyCode: UInt32) -> String {
         if let special = specialKeyNames[Int(keyCode)] { return special }
+        if Thread.isMainThread { return resolveKeyName(for: keyCode) }
+        return DispatchQueue.main.sync { resolveKeyName(for: keyCode) }
+    }
+
+    private static func resolveKeyName(for keyCode: UInt32) -> String {
         guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
               let dataRef = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
         else { return "?" }

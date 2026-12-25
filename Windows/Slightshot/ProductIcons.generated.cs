@@ -3,11 +3,11 @@ using System.Windows.Media;
 
 namespace Slightshot;
 
-internal enum ProductIcon { Pen, Line, Arrow, Rectangle, Marker, Text, Blur, Pixelate, Step, Undo, Redo, Print, Copy, Save, Close, Record, Stop, Capture, Check, Warning }
+internal enum ProductIcon { Pen, Line, Arrow, Rectangle, Ellipse, Spotlight, Select, Pin, Ocr, Backdrop, Marker, Text, Blur, Pixelate, Step, Undo, Redo, Print, Copy, Save, Close, Record, Stop, Capture, Check, Warning }
 
 internal static class ProductIcons
 {
-    internal const string SourceHash = "6d2e85ff60e5481b8d8419533f2b3d6e2cb4297a623625a5adbf6dcfcc52ef94";
+    internal const string SourceHash = "a626028c48a576bd31314e5609a875a1ce1a207ede28dff7941ff9fa5cde6637";
     internal const double Size = 18;
     private sealed record Layer(Geometry Path, bool Fill, bool Stroke);
     private static Layer Shape(string path, bool fill, bool stroke)
@@ -28,6 +28,25 @@ internal static class ProductIcons
         ],
         [ProductIcon.Rectangle] = [
             Shape("M4 3.5 L14 3.5 C15.1 3.5 16 4.4 16 5.5 L16 12.5 C16 13.6 15.1 14.5 14 14.5 L4 14.5 C2.9 14.5 2 13.6 2 12.5 L2 5.5 C2 4.4 2.9 3.5 4 3.5 Z", false, true),
+        ],
+        [ProductIcon.Ellipse] = [
+            Shape("M9 3.5 C12.866 3.5 16 5.962 16 9 C16 12.038 12.866 14.5 9 14.5 C5.134 14.5 2 12.038 2 9 C2 5.962 5.134 3.5 9 3.5 Z", false, true),
+        ],
+        [ProductIcon.Spotlight] = [
+            Shape("M2.5 3.5 L15.5 3.5 L15.5 14.5 L2.5 14.5 Z", false, true),
+            Shape("M12 9 C12 10.657 10.657 12 9 12 C7.343 12 6 10.657 6 9 C6 7.343 7.343 6 9 6 C10.657 6 12 7.343 12 9 Z", false, true),
+        ],
+        [ProductIcon.Select] = [
+            Shape("M4.5 2.5 L4.5 14.5 L8 11.2 L10.5 15.5 L12.5 14.5 L10 10.2 L14.5 10.2 Z", false, true),
+        ],
+        [ProductIcon.Pin] = [
+            Shape("M6.5 3 L11.5 3 L11 7 L13.5 9.5 L13.5 11 L4.5 11 L4.5 9.5 L7 7 Z M9 11 L9 15.5", false, true),
+        ],
+        [ProductIcon.Ocr] = [
+            Shape("M2.5 5.5 L2.5 3 C2.5 2.7 2.7 2.5 3 2.5 L5.5 2.5 M12.5 2.5 L15 2.5 C15.3 2.5 15.5 2.7 15.5 3 L15.5 5.5 M15.5 12.5 L15.5 15 C15.5 15.3 15.3 15.5 15 15.5 L12.5 15.5 M5.5 15.5 L3 15.5 C2.7 15.5 2.5 15.3 2.5 15 L2.5 12.5 M5.5 6.5 L12.5 6.5 M5.5 9 L12.5 9 M5.5 11.5 L10 11.5", false, true),
+        ],
+        [ProductIcon.Backdrop] = [
+            Shape("M3.5 2.5 L14.5 2.5 C15.1 2.5 15.5 2.9 15.5 3.5 L15.5 14.5 C15.5 15.1 15.1 15.5 14.5 15.5 L3.5 15.5 C2.9 15.5 2.5 15.1 2.5 14.5 L2.5 3.5 C2.5 2.9 2.9 2.5 3.5 2.5 Z M6 6 L12 6 L12 12 L6 12 Z", false, true),
         ],
         [ProductIcon.Marker] = [
             Shape("M4 10.5 L10.5 4 L14 7.5 L7.5 14 Z M10.5 4 L12.5 2 L16 5.5 L14 7.5 M4 10.5 L2.5 14 L5.5 15.5 L7.5 14 M2 16 L10 16", false, true),

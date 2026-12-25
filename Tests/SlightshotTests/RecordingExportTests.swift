@@ -171,14 +171,13 @@ struct RecordingExportTests {
     ) async throws {
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-        let provider = reader.outputProvider(for: output)
-        try reader.start()
+        reader.add(output)
+        #expect(reader.startReading())
         var timestamps: [Double] = []
-        while let sample = try await provider.next() {
-            // The async reader also emits marker-only buffers for stream
-            // boundaries. They carry no encoded frame and may have invalid time.
-            guard sample.contentType == .dataBuffer, sample.presentationTimeStamp.isNumeric else { continue }
-            timestamps.append(sample.presentationTimeStamp.seconds)
+        while let sample = output.copyNextSampleBuffer() {
+            let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+            guard CMSampleBufferGetDataBuffer(sample) != nil, pts.isNumeric else { continue }
+            timestamps.append(pts.seconds)
         }
         timestamps.sort() // H.264 may store frames in decode order.
         let fps = min(Double(quality.framesPerSecond), sourceFramesPerSecond ?? Double(quality.framesPerSecond))
@@ -209,12 +208,14 @@ struct RecordingExportTests {
         let asset = AVURLAsset(url: url)
         let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
         let reader = try AVAssetReader(asset: asset)
-        let provider = reader.outputProvider(for: AVAssetReaderTrackOutput(track: track, outputSettings: nil))
-        try reader.start()
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        reader.add(output)
+        #expect(reader.startReading())
         var timestamps: [CMTime] = []
-        while let sample = try await provider.next() {
-            guard sample.contentType == .dataBuffer, sample.presentationTimeStamp.isNumeric else { continue }
-            timestamps.append(sample.presentationTimeStamp)
+        while let sample = output.copyNextSampleBuffer() {
+            let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+            guard CMSampleBufferGetDataBuffer(sample) != nil, pts.isNumeric else { continue }
+            timestamps.append(pts)
         }
         timestamps.sort()
         return StreamLayout(duration: try await asset.load(.duration), size: try await track.load(.naturalSize),
@@ -236,36 +237,43 @@ struct RecordingExportTests {
             AVVideoWidthKey: 2048, AVVideoHeightKey: 1200,
             AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 18_000_000],
         ])
-        let attributes = CVPixelBufferCreationAttributes(pixelFormatType: .init(rawValue: kCVPixelFormatType_32BGRA),
-                                                        size: .init(width: 2048, height: 1200))
-        let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: attributes)
-        try writer.start()
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: 2048,
+                kCVPixelBufferHeightKey as String: 1200,
+            ]
+        )
+        writer.add(input)
+        #expect(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
         for frame in 0..<(Int(frameRate) * 2) {
-            let pixel = try CVMutablePixelBuffer(attributes)
-            pixel.withUnsafeBuffer { buffer in
-                CVPixelBufferLockBaseAddress(buffer, [])
-                defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-                let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: 2048, height: 1200,
-                                        bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
-                                        space: CGColorSpaceCreateDeviceRGB(),
-                                        bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue
-                                            | CGImageAlphaInfo.premultipliedFirst.rawValue)!
-                for y in stride(from: 0, to: 1200, by: 16) {
-                    for x in stride(from: 0, to: 2048, by: 16) {
-                        context.setFillColor(red: CGFloat((x + frame * 11) % 256) / 255,
-                                             green: CGFloat((y + frame * 7) % 256) / 255,
-                                             blue: CGFloat(((x / 7) ^ (y / 5) ^ (frame * 3)) % 256) / 255, alpha: 1)
-                        context.fill(CGRect(x: x, y: y, width: 16, height: 16))
-                    }
+            var rawBuffer: CVPixelBuffer?
+            let status = CVPixelBufferCreate(kCFAllocatorDefault, 2048, 1200, kCVPixelFormatType_32BGRA, nil, &rawBuffer)
+            #expect(status == kCVReturnSuccess)
+            let buffer = try #require(rawBuffer)
+            CVPixelBufferLockBaseAddress(buffer, [])
+            let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: 2048, height: 1200,
+                                    bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                    space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue
+                                        | CGImageAlphaInfo.premultipliedFirst.rawValue)!
+            for y in stride(from: 0, to: 1200, by: 16) {
+                for x in stride(from: 0, to: 2048, by: 16) {
+                    context.setFillColor(red: CGFloat((x + frame * 11) % 256) / 255,
+                                         green: CGFloat((y + frame * 7) % 256) / 255,
+                                         blue: CGFloat(((x / 7) ^ (y / 5) ^ (frame * 3)) % 256) / 255, alpha: 1)
+                    context.fill(CGRect(x: x, y: y, width: 16, height: 16))
                 }
             }
-            let buffer = CVReadOnlyPixelBuffer(pixel)
+            CVPixelBufferUnlockBaseAddress(buffer, [])
             try await RecordingExport.appendWhenReady {
-                try receiver.appendImmediately(buffer, with: CMTime(value: Int64(frame), timescale: frameRate))
+                guard input.isReadyForMoreMediaData else { return false }
+                return adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: frameRate))
             }
         }
-        receiver.finish()
+        input.markAsFinished()
         writer.endSession(atSourceTime: CMTime(value: 2, timescale: 1))
         await writer.finishWriting()
         #expect(writer.status == .completed)

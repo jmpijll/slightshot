@@ -16,6 +16,7 @@ internal sealed class VideoPixelCompositor(int width, int height) : IDisposable
     private TimedAnnotation[] active = [];
     private readonly List<Layer> layers = [];
     private byte[]? scratch;
+
     internal void Render(byte[] pixels, TimeSpan position, IReadOnlyList<TimedAnnotation> annotations, CancellationToken cancellation)
     {
         var visible = annotations.Where(item => item.IsVisible(position)).ToArray();
@@ -42,10 +43,14 @@ internal sealed class VideoPixelCompositor(int width, int height) : IDisposable
             else if (layer.Vector is { } vector) Blend(pixels, vector);
         }
     }
+
     private VectorPatch? MakeVectorPatch(IReadOnlyList<Annotation> annotations)
     {
+        var frameBounds = new RectD(0, 0, width, height);
         var drawing = new DrawingVisual();
-        using (var dc = drawing.RenderOpen()) foreach (var annotation in annotations) AnnotationRenderer.Draw(dc, annotation);
+        using (var dc = drawing.RenderOpen())
+            foreach (var annotation in annotations)
+                AnnotationRenderer.Draw(dc, annotation, 1, frameBounds);
         var bounds = drawing.ContentBounds; bounds.Inflate(1, 1); bounds.Intersect(new Rect(0, 0, width, height));
         if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0) return null;
         int left = Math.Max(0, (int)Math.Floor(bounds.Left)), top = Math.Max(0, (int)Math.Floor(bounds.Top));
@@ -62,6 +67,7 @@ internal sealed class VideoPixelCompositor(int width, int height) : IDisposable
         var pixels = new byte[checked(rect.Width * rect.Height * 4)]; image.CopyPixels(pixels, rect.Width * 4, 0);
         return new(rect, pixels);
     }
+
     private void ApplyEffect(byte[] pixels, Annotation effect)
     {
         if (RasterEffects.Region(effect, new(0, 0, width, height)) is not { } region) return;
@@ -85,6 +91,7 @@ internal sealed class VideoPixelCompositor(int width, int height) : IDisposable
             Buffer.BlockCopy(scratch, (((int)output.Y - top + row) * patchWidth + (int)output.X - left) * 4,
                 pixels, (((int)output.Y + row) * width + (int)output.X) * 4, (int)output.Width * 4);
     }
+
     private void Blend(byte[] pixels, VectorPatch patch)
     {
         for (int y = 0; y < patch.Bounds.Height; y++)
@@ -100,5 +107,6 @@ internal sealed class VideoPixelCompositor(int width, int height) : IDisposable
             }
         }
     }
+
     public void Dispose() { if (scratch != null) { ArrayPool<byte>.Shared.Return(scratch); scratch = null; } layers.Clear(); active = []; }
 }

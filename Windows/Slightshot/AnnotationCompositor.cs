@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -77,9 +78,6 @@ internal sealed class AnnotationCompositor(EditorImageSource display)
     {
         if (annotation.Tool == Tool.Step && cachedImage != null)
         {
-            // WPF rounds antialiased edges differently when a vector draws
-            // directly over the surface. A fixed stamp uses the export layer
-            // path once per gesture, then reuses these exact preview pixels.
             if (cachedStep != annotation)
             {
                 cachedStepImage = DrawVectors(cachedImage, selection, [annotation]);
@@ -89,7 +87,7 @@ internal sealed class AnnotationCompositor(EditorImageSource display)
                 dc.DrawImage(image, new Rect(selection.X, selection.Y, image.PixelWidth / display.Scale, image.PixelHeight / display.Scale));
             return;
         }
-        if (!annotation.IsRasterEffect) { AnnotationRenderer.Draw(dc, annotation, display.Scale); return; }
+        if (!annotation.IsRasterEffect) { AnnotationRenderer.Draw(dc, annotation, display.Scale, selection); return; }
         if (cachedImage == null) return;
         if (cachedLive != annotation) { cachedPatch = Patch(cachedImage, selection, annotation); cachedLive = annotation; }
         if (cachedPatch is { } patch) dc.DrawImage(patch.Image, patch.Bounds);
@@ -103,7 +101,7 @@ internal sealed class AnnotationCompositor(EditorImageSource display)
             dc.DrawImage(image, ImageBounds(image));
             dc.PushClip(new RectangleGeometry(new Rect(0, 0, selection.Width, selection.Height)));
             dc.PushTransform(new TranslateTransform(-selection.X, -selection.Y));
-            foreach (var annotation in annotations) AnnotationRenderer.Draw(dc, annotation, display.Scale);
+            foreach (var annotation in annotations) AnnotationRenderer.Draw(dc, annotation, display.Scale, selection);
             dc.Pop(); dc.Pop();
         });
     }
@@ -127,17 +125,23 @@ internal sealed class AnnotationCompositor(EditorImageSource display)
         int left = Math.Max(0, output.X - padding), top = Math.Max(0, output.Y - padding);
         int right = Math.Min(image.PixelWidth, output.X + output.Width + padding), bottom = Math.Min(image.PixelHeight, output.Y + output.Height + padding);
         int width = right - left, height = bottom - top;
-        var buffer = new byte[width * height * 4];
-        image.CopyPixels(new Int32Rect(left, top, width, height), buffer, width * 4, 0);
-        if (annotation.Tool == Tool.Blur) RasterEffects.Blur(buffer, width, height, RasterEffects.BlurRadius * effectScale);
-        else RasterEffects.Pixelate(buffer, width, height, Math.Max(1, (int)Math.Round(RasterEffects.PixelBlockSize * effectScale)));
-        var transformed = BitmapSource.Create(width, height, 96 * display.Scale, 96 * display.Scale, PixelFormats.Pbgra32, null, buffer, width * 4);
-        var patch = new CroppedBitmap(transformed, new Int32Rect(output.X - left, output.Y - top, output.Width, output.Height)); patch.Freeze();
-        return new(patch, new Rect(selection.X + output.X / display.Scale, selection.Y + output.Y / display.Scale, output.Width / display.Scale, output.Height / display.Scale));
+        if (width <= 0 || height <= 0) return null;
+        int stride = checked(width * 4);
+        int byteCount = checked(stride * height);
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(byteCount);
+        try
+        {
+            image.CopyPixels(new Int32Rect(left, top, width, height), buffer, stride, 0);
+            if (annotation.Tool == Tool.Blur) RasterEffects.Blur(buffer, width, height, RasterEffects.BlurRadius * effectScale);
+            else RasterEffects.Pixelate(buffer, width, height, Math.Max(1, (int)Math.Round(RasterEffects.PixelBlockSize * effectScale)));
+            var transformed = BitmapSource.Create(width, height, 96 * display.Scale, 96 * display.Scale, PixelFormats.Pbgra32, null, buffer, stride);
+            var patch = new CroppedBitmap(transformed, new Int32Rect(output.X - left, output.Y - top, output.Width, output.Height));
+            patch.Freeze();
+            return new(patch, new Rect(selection.X + output.X / display.Scale, selection.Y + output.Y / display.Scale, output.Width / display.Scale, output.Height / display.Scale));
+        }
+        finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
 
     private static Int32Rect PixelRect(RectD pixels) => new((int)pixels.X, (int)pixels.Y, (int)pixels.Width, (int)pixels.Height);
-    // Rounded output dimensions can differ from the logical selection at
-    // fractional DPI. Keep prior pixels at 1:1 size when adding a new layer.
     private Rect ImageBounds(BitmapSource image) => new(0, 0, image.PixelWidth / display.Scale, image.PixelHeight / display.Scale);
 }

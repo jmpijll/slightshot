@@ -29,11 +29,12 @@ final class DelayedCaptureController {
     var isPending: Bool { deadline != nil }
 
     @discardableResult
-    func start() -> Bool {
+    func start(seconds: Int = 5) -> Bool {
         guard !isBusy() else { return false }
+        let delay = max(1, seconds)
         cancel()
-        deadline = now() + 5
-        show(5)
+        deadline = now() + TimeInterval(delay)
+        show(delay)
         arm(generation)
         return true
     }

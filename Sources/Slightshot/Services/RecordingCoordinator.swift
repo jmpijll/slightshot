@@ -2,15 +2,18 @@ import AppKit
 import AVFoundation
 import UniformTypeIdentifiers
 
-/// Selection → live recording → Stop → timed annotations → save-time quality. Keeping the frozen
-/// screenshot overlay out of this lifecycle ensures the recorded screen is live.
+/// Selection → live recording → Stop → timed annotations → save-time quality / GIF / clipboard.
+/// Keeping the frozen screenshot overlay out of this lifecycle ensures the recorded screen is live.
 final class RecordingCoordinator {
     static let shared = RecordingCoordinator()
     private enum Phase { case starting, recording, stopping, editing, saving }
+    private enum ExportFormat { case mp4, gif }
+
     private var phase: Phase?
     private var session: ScreenRecordingSession?
     private var recordingPanel: RecordingPanel?
     private var recordingOutline: RecordingOutlinePanel?
+    private var clickHighlight: ClickHighlightOverlay?
     private var savePanel: NSSavePanel?
     private var exportPanel: RecordingExportPanel?
     private var editor: VideoEditorWindow?
@@ -33,7 +36,9 @@ final class RecordingCoordinator {
         let selection = selection.intersection(CGRect(origin: .zero, size: display.frame.size))
         guard selection.width >= 8, selection.height >= 8 else { return }
         do {
-            let session = try ScreenRecordingSession(display: display, selection: selection)
+            let settings = Settings.shared
+            let session = try ScreenRecordingSession(display: display, selection: selection,
+                                                     is60FPS: settings.record60FPS)
             self.session = session
             phase = .starting
             session.onStarted = { [weak self, weak session] in
@@ -50,13 +55,25 @@ final class RecordingCoordinator {
             recordingOutline = outline
             outline.orderFrontRegardless()
             panel.orderFrontRegardless()
-            // ScreenCaptureKit obtains fresh content only after the overlay has
-            // closed. Its filter also excludes the app's live recording panel.
-            let includeCursor = Settings.shared.captureCursor
+
+            var exceptedIDs: Set<CGWindowID> = []
+            if settings.highlightClicks {
+                let highlight = ClickHighlightOverlay(screen: display.screen, selection: selection)
+                highlight.start()
+                clickHighlight = highlight
+                exceptedIDs.insert(highlight.windowID)
+            }
+
+            let options = RecordingOptions(
+                includeCursor: settings.captureCursor,
+                recordMicrophone: settings.recordMicrophone,
+                recordSystemAudio: settings.recordSystemAudio,
+                record60FPS: settings.record60FPS,
+                exceptingWindowIDs: exceptedIDs
+            )
             startTask = Task {
                 do {
-                    try await session.start(displayID: display.displayID, selection: selection,
-                                            includeCursor: includeCursor)
+                    try await session.start(displayID: display.displayID, selection: selection, options: options)
                 } catch {
                     session.failed(error)
                 }
@@ -71,15 +88,6 @@ final class RecordingCoordinator {
             guard let self, let session, self.session === session, !self.isTerminating else { return }
             self.finished(result, session: session)
         }
-    }
-
-    /// Review fixtures stand in for ScreenCaptureKit by calling the session's
-    /// callbacks; stopping, validation and the editor are the production path.
-    func reviewAdopt(_ session: ScreenRecordingSession) {
-        guard !isBusy else { return }
-        self.session = session
-        phase = .recording
-        observeFinish(of: session)
     }
 
     private func stop() {
@@ -103,7 +111,8 @@ final class RecordingCoordinator {
                 if case .failure(let error) = result {
                     Log.capture.notice("Recording kept after error: \(error.localizedDescription, privacy: .public)")
                 }
-                self.presentEditor(source: session.sourceURL, size: session.size, duration: duration)
+                self.presentEditor(source: session.sourceURL, size: session.size,
+                                   duration: duration, is60FPS: session.is60FPS)
                 return
             }
             switch result {
@@ -122,21 +131,17 @@ final class RecordingCoordinator {
         }
     }
 
-    private func presentEditor(source: URL, size: CGSize, duration: TimeInterval) {
+    private func presentEditor(source: URL, size: CGSize, duration: TimeInterval, is60FPS: Bool) {
         phase = .editing
         let window = VideoEditorWindow(source: source, duration: duration, sourceSize: size)
         window.onSave = { [weak self] edit in
-            guard let self, self.phase == .editing, !self.isTerminating else { return }
-            self.phase = .saving
-            self.editor?.orderOut(nil)
-            self.saveTask = Task {
-                if await self.chooseDestination(source: source, size: size, edit: edit) {
-                    self.reset()
-                } else if !self.isTerminating {
-                    self.phase = .editing
-                    self.editor?.makeKeyAndOrderFront(nil)
-                }
-            }
+            self?.beginExport(source: source, size: size, edit: edit, format: .mp4, is60FPS: is60FPS)
+        }
+        window.onSaveGIF = { [weak self] edit in
+            self?.beginExport(source: source, size: size, edit: edit, format: .gif, is60FPS: is60FPS)
+        }
+        window.onCopy = { [weak self] edit in
+            self?.beginCopy(source: source, size: size, edit: edit, is60FPS: is60FPS)
         }
         window.onDiscard = { [weak self] in
             guard let self, self.phase == .editing else { return }
@@ -147,17 +152,80 @@ final class RecordingCoordinator {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    private func chooseDestination(source: URL, size: CGSize, edit: VideoEdit) async -> Bool {
+    private func beginExport(source: URL, size: CGSize, edit: VideoEdit, format: ExportFormat, is60FPS: Bool) {
+        guard phase == .editing, !isTerminating else { return }
+        phase = .saving
+        editor?.orderOut(nil)
+        saveTask = Task {
+            if await chooseDestination(source: source, size: size, edit: edit, format: format, is60FPS: is60FPS) {
+                reset()
+            } else if !isTerminating {
+                phase = .editing
+                editor?.makeKeyAndOrderFront(nil)
+            }
+        }
+    }
+
+    private func beginCopy(source: URL, size: CGSize, edit: VideoEdit, is60FPS: Bool) {
+        guard phase == .editing, !isTerminating else { return }
+        phase = .saving
+        let quality = Settings.shared.recordingQuality
+        let clipboardDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Slightshot-Clipboard", isDirectory: true)
+        try? FileManager.default.createDirectory(at: clipboardDir, withIntermediateDirectories: true)
+        let destination = clipboardDir.appendingPathComponent(recordingFilename(size: size, ext: "mp4"))
+
+        saveTask = Task { [weak self] in
+            guard let self else { return }
+            let progress = RecordingExportPanel(title: "Copying recording…") { [weak self] in
+                self?.exportTask?.cancel()
+            }
+            self.exportPanel = progress
+            progress.makeKeyAndOrderFront(nil)
+
+            let onProgress: @Sendable (Double) -> Void = { [weak progress] fraction in
+                Task { @MainActor [weak progress] in progress?.update(progress: fraction) }
+            }
+            let task = Task {
+                try await RecordingExport.save(
+                    source: source, to: destination, quality: quality,
+                    annotations: edit.annotations, trim: edit.trim, allow60FPS: is60FPS,
+                    onProgress: onProgress
+                )
+            }
+            self.exportTask = task
+            do {
+                try await task.value
+                self.closeExportPanel()
+                OutputService.copyFileToClipboard(destination)
+                OutputService.playShutter()
+                self.phase = .editing
+                self.editor?.hint.stringValue = "Copied clip to clipboard."
+            } catch {
+                self.closeExportPanel()
+                self.phase = .editing
+                if !(error is CancellationError), !self.isTerminating {
+                    OutputService.presentError(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func chooseDestination(
+        source: URL, size: CGSize, edit: VideoEdit, format: ExportFormat, is60FPS: Bool
+    ) async -> Bool {
         var proposedURL: URL?
+        let ext = format == .gif ? "gif" : "mp4"
+        let contentType: UTType = format == .gif ? .gif : .mpeg4Movie
+
         while !isTerminating, !Task.isCancelled {
             let panel = NSSavePanel()
-            panel.title = "Save recording"
+            panel.title = format == .gif ? "Save GIF" : "Save recording"
             panel.prompt = "Save"
-            panel.allowedContentTypes = [.mpeg4Movie]
+            panel.allowedContentTypes = [contentType]
             panel.canCreateDirectories = true
             panel.directoryURL = proposedURL?.deletingLastPathComponent() ?? Settings.shared.saveDirectory
-            panel.nameFieldStringValue = proposedURL?.lastPathComponent
-                ?? recordingFilename(size: size)
+            panel.nameFieldStringValue = proposedURL?.lastPathComponent ?? recordingFilename(size: size, ext: ext)
             let qualityView = RecordingQualityView(quality: Settings.shared.recordingQuality, sourceSize: size)
             panel.accessoryView = qualityView
             savePanel = panel
@@ -169,18 +237,40 @@ final class RecordingCoordinator {
             proposedURL = destination
             let quality = qualityView.quality
             Settings.shared.recordingQuality = quality
-            let task = Task {
-                try await RecordingExport.save(source: source, to: destination, quality: quality,
-                                               annotations: edit.annotations, trim: edit.trim)
+
+            let title = format == .gif ? "Saving GIF…" : "Saving recording…"
+            let progress = RecordingExportPanel(title: title) { [weak self] in
+                self?.exportTask?.cancel()
             }
-            exportTask = task
-            let progress = RecordingExportPanel { [weak self] in self?.exportTask?.cancel() }
             exportPanel = progress
             progress.makeKeyAndOrderFront(nil)
+
+            let onProgress: @Sendable (Double) -> Void = { [weak progress] fraction in
+                Task { @MainActor [weak progress] in progress?.update(progress: fraction) }
+            }
+            let task = Task {
+                if format == .gif {
+                    try await GifExport.save(
+                        source: source, to: destination, quality: quality,
+                        annotations: edit.annotations, trim: edit.trim, onProgress: onProgress
+                    )
+                } else {
+                    try await RecordingExport.save(
+                        source: source, to: destination, quality: quality,
+                        annotations: edit.annotations, trim: edit.trim, allow60FPS: is60FPS,
+                        onProgress: onProgress
+                    )
+                }
+            }
+            exportTask = task
             do {
                 try await task.value
                 closeExportPanel()
                 Log.debug("Recording saved: \(destination.lastPathComponent), \(quality.title)", Log.output)
+                if Settings.shared.showNotification {
+                    let thumb = await firstFrameThumbnail(of: destination, isGIF: format == .gif)
+                    SaveNotification.post(savedRecording: destination, thumbnail: thumb)
+                }
                 return true
             } catch {
                 closeExportPanel()
@@ -199,12 +289,23 @@ final class RecordingCoordinator {
         return false
     }
 
-    private func recordingFilename(size: CGSize) -> String {
+    private func firstFrameThumbnail(of url: URL, isGIF: Bool) async -> CGImage? {
+        if isGIF {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 640, height: 640)
+        return try? await generator.image(at: .zero).image
+    }
+
+    private func recordingFilename(size: CGSize, ext: String) -> String {
         let screenshotName = OutputService.filename(size: size)
         let name = screenshotName.hasPrefix("Screenshot ")
             ? "Recording " + screenshotName.dropFirst("Screenshot ".count)
             : "Recording " + screenshotName
-        return name + ".mp4"
+        return "\(name).\(ext)"
     }
 
     private func shouldDiscard() -> Bool {
@@ -217,6 +318,8 @@ final class RecordingCoordinator {
     }
 
     private func closeRecordingPanel() {
+        clickHighlight?.stop()
+        clickHighlight = nil
         recordingOutline?.close()
         recordingOutline = nil
         recordingPanel?.close()
@@ -242,8 +345,6 @@ final class RecordingCoordinator {
         phase = nil
     }
 
-    /// Runs the editor's own save flow. False when the user cancels it or the
-    /// export fails, leaving the editor open.
     func saveBeforeQuitting() async -> Bool {
         guard phase == .editing, let editor else { return false }
         editor.saveRecording()
@@ -251,9 +352,6 @@ final class RecordingCoordinator {
         return phase == nil
     }
 
-    /// Removes the recording before an immediate quit. Encoders and capture stop
-    /// with the process; an export never replaces its destination unless it
-    /// completes, and its staging folder is swept at the next launch.
     func discardForTermination() {
         isTerminating = true
         savePanel?.cancel(nil)

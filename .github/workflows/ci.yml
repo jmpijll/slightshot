@@ -16,7 +16,7 @@ permissions:
 jobs:
   portable:
     name: Portable checks (Linux)
-    # PRs always use hosted runners; Unraid only handles trusted pushes/manual runs.
+    # PRs always use hosted runners; an optional self-hosted Linux runner only handles trusted pushes/manual runs.
     runs-on: ${{ fromJSON(github.event_name != 'pull_request' && vars.LINUX_CI_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     steps:
@@ -44,6 +44,8 @@ jobs:
           shellcheck --version
           shellcheck Scripts/*.sh
           actionlint -shellcheck "$tools/shellcheck"
+      - name: Verify shared icon assets
+        run: python3 Scripts/generate_ui_icons.py --check
       - name: Test notarisation release gates
         run: python3 -m unittest discover -s Tests -v
       - name: Test selection, layout and output geometry
@@ -67,7 +69,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.swift') }}
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
           restore-keys: spm-${{ runner.os }}-
 
       - name: Test notarisation release gates
@@ -76,15 +78,12 @@ jobs:
       - name: Verify shared icon assets
         run: python3 Scripts/generate_ui_icons.py --check
 
-      - name: Build
-        run: swift build -c release
-
       - name: Test recording export
         env:
           NSUnbufferedIO: 'YES'
         run: swift test
 
-      - name: Assemble app bundle (ad-hoc signed)
+      - name: Build and assemble app bundle (ad-hoc signed)
         run: SIGN_IDENTITY=- VERSION=0.0.0-ci BUILD=${{ github.run_number }} ./Scripts/bundle.sh
 
       - name: Verify bundle
@@ -95,7 +94,7 @@ jobs:
 
       - name: SwiftLint
         run: |
-          brew install swiftlint
+          command -v swiftlint > /dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install swiftlint
           swiftlint --strict --quiet
 
       - name: Package review disk image

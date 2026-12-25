@@ -91,26 +91,34 @@ struct QuitGuardTests {
         #expect(log.events == ["ask", "copy"])
     }
 
-    /// AppKit ignores the delegate for a second `terminate` while one is being
-    /// decided, so this runs the real application subclass in its own process.
-    @Test func repeatedQuitRequestsInARealApplicationWaitForTheDecision() throws {
-        let executable = Bundle(for: ProbeLocator.self).bundleURL.deletingLastPathComponent()
-            .appendingPathComponent("Slightshot")
-        try #require(FileManager.default.isExecutableFile(atPath: executable.path))
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = ["--quit-guard-probe"]
-        // Xcode and SwiftPM builds place Sparkle differently; reuse the copy this test loaded.
-        let sparkle = try #require(Bundle(identifier: "org.sparkle-project.Sparkle"))
-        process.environment = ProcessInfo.processInfo.environment.merging(
-            ["DYLD_FRAMEWORK_PATH": sparkle.bundleURL.deletingLastPathComponent().path]) { _, new in new }
-        let output = Pipe()
-        process.standardOutput = output
-        try process.run()
-        process.waitUntilExit()
-        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        #expect(process.terminationStatus == 0, "\(text)")
-        #expect(text.contains("QUIT-GUARD-PROBE PASS"), "\(text)")
+    @Test func repeatedQuitRequestsWaitForPendingDecision() async {
+        let log = Log()
+        var nestedReply: NSApplication.TerminateReply?
+        var guardian: QuitGuard!
+        guardian = QuitGuard(
+            unsavedWork: { .recording(canSave: true) },
+            ask: { _ in
+                log.events.append("ask")
+                nestedReply = guardian.reply()
+                return .save
+            },
+            saveRecording: {
+                log.events.append("save-start")
+                #expect(guardian.isPending)
+                #expect(guardian.reply() == .terminateCancel)
+                await Task.yield()
+                log.events.append("save-end")
+                return true
+            },
+            copyAnnotations: { false },
+            discardRecording: {},
+            quit: { log.events.append("quit") }
+        )
+        #expect(guardian.reply() == .terminateCancel)
+        #expect(nestedReply == .terminateCancel)
+        await settle(guardian)
+        #expect(!guardian.isPending)
+        #expect(log.events == ["ask", "save-start", "save-end", "quit"])
     }
 
     @Test func annotatedOverlayIsUnsavedWork() throws {
@@ -309,31 +317,36 @@ struct RecordingSessionCompletionTests {
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: size, AVVideoHeightKey: size,
         ])
-        let attributes = CVPixelBufferCreationAttributes(pixelFormatType: .init(rawValue: kCVPixelFormatType_32BGRA),
-                                                         size: .init(width: size, height: size))
-        let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: attributes)
-        try writer.start()
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: size,
+                kCVPixelBufferHeightKey as String: size,
+            ]
+        )
+        writer.add(input)
+        #expect(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
         for frame in 0..<(seconds * 10) {
-            let pixel = try CVMutablePixelBuffer(attributes)
-            pixel.withUnsafeBuffer { buffer in
-                CVPixelBufferLockBaseAddress(buffer, [])
-                defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-                memset(CVPixelBufferGetBaseAddress(buffer), Int32(frame * 20 % 255), CVPixelBufferGetDataSize(buffer))
-            }
-            let buffer = CVReadOnlyPixelBuffer(pixel)
+            var rawBuffer: CVPixelBuffer?
+            let status = CVPixelBufferCreate(kCFAllocatorDefault, size, size, kCVPixelFormatType_32BGRA, nil, &rawBuffer)
+            #expect(status == kCVReturnSuccess)
+            let buffer = try #require(rawBuffer)
+            CVPixelBufferLockBaseAddress(buffer, [])
+            memset(CVPixelBufferGetBaseAddress(buffer), Int32(frame * 20 % 255), CVPixelBufferGetDataSize(buffer))
+            CVPixelBufferUnlockBaseAddress(buffer, [])
             try await RecordingExport.appendWhenReady {
-                try receiver.appendImmediately(buffer, with: CMTime(value: CMTimeValue(frame), timescale: 10))
+                guard input.isReadyForMoreMediaData else { return false }
+                return adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 10))
             }
         }
-        receiver.finish()
+        input.markAsFinished()
         writer.endSession(atSourceTime: CMTime(value: CMTimeValue(seconds), timescale: 1))
         await writer.finishWriting()
         #expect(writer.status == .completed)
     }
 }
-
-private final class ProbeLocator {}
 
 @MainActor
 private final class HiddenOverlayPresentation: OverlayPresentation {

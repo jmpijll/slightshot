@@ -8,16 +8,17 @@ final class ToolbarButton: NSButton {
 
     var isSelectedItem = false { didSet { refresh() } }
 
-    init(icon: ProductIcon, tooltip: String, onClick: @escaping () -> Void) {
+    init(icon: ProductIcon, tooltip: String, accessibilityLabel: String? = nil, onClick: @escaping () -> Void) {
         self.onClick = onClick
         super.init(frame: NSRect(x: 0, y: 0, width: 30, height: 30))
 
-        image = icon.image(accessibilityDescription: tooltip)
+        let label = accessibilityLabel ?? tooltip
+        image = icon.image(accessibilityDescription: label)
         imagePosition = .imageOnly
         isBordered = false
         bezelStyle = .regularSquare
         toolTip = tooltip
-        setAccessibilityLabel(tooltip)
+        setAccessibilityLabel(label)
 
         wantsLayer = true
         layer?.cornerRadius = 6
@@ -47,7 +48,7 @@ final class ToolbarButton: NSButton {
         if isSelectedItem {
             layer?.backgroundColor = accentColor.cgColor
             contentTintColor = .white
-        } else if hovering {
+        } else if hovering && isEnabled {
             layer?.backgroundColor = NSColor.white.withAlphaComponent(0.16).cgColor
             contentTintColor = .white
         } else {
@@ -62,6 +63,13 @@ final class ColorSwatchButton: NSButton {
     private let onClick: () -> Void
     private var hovering = false
     var color: NSColor = .systemRed { didSet { needsDisplay = true } }
+
+    override var isEnabled: Bool {
+        didSet {
+            if !isEnabled { hovering = false }
+            needsDisplay = true
+        }
+    }
 
     init(onClick: @escaping () -> Void) {
         self.onClick = onClick
@@ -88,18 +96,27 @@ final class ColorSwatchButton: NSButton {
                                        owner: self))
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
+    override func mouseEntered(with event: NSEvent) {
+        guard isEnabled else { return }
+        hovering = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovering = false
+        needsDisplay = true
+    }
 
     override func draw(_ dirtyRect: NSRect) {
-        if hovering {
+        let opacity: CGFloat = isEnabled ? 1 : 0.35
+        if hovering && isEnabled {
             NSColor.white.withAlphaComponent(0.16).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
         }
         let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: 8, dy: 8))
-        color.setFill()
+        color.withAlphaComponent(color.alphaComponent * opacity).setFill()
         circle.fill()
-        NSColor.white.withAlphaComponent(0.7).setStroke()
+        NSColor.white.withAlphaComponent(0.7 * opacity).setStroke()
         circle.lineWidth = 1.5
         circle.stroke()
     }
@@ -152,10 +169,6 @@ final class ToolbarPanel: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    /// Fits the panel to its buttons and returns the size, so the overlay can
-    /// place it relative to the selection.
-    var fittedSize: NSSize { stack.fittingSize }
 
     static func separator(orientation: NSUserInterfaceLayoutOrientation) -> NSView {
         let line = NSBox()

@@ -105,7 +105,7 @@ final class MagnifierView: NSView {
         marker.lineWidth = 1.5
         marker.stroke()
 
-        // Info strip: coordinates on the left, colour swatch plus hex on the right.
+        // Info strip: coordinates on the top row, colour swatch plus hex below.
         NSColor.black.withAlphaComponent(0.92).setFill()
         NSRect(x: 0, y: 0, width: bounds.width, height: Self.infoHeight).fill()
 

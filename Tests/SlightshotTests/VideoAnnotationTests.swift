@@ -127,12 +127,13 @@ struct VideoAnnotationTests {
             // Output quality still selects the actual frame cadence.
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-            let provider = reader.outputProvider(for: output)
-            try reader.start()
+            reader.add(output)
+            #expect(reader.startReading())
             var timestamps: [Double] = []
-            while let sample = try await provider.next() {
-                if sample.contentType == .dataBuffer, sample.presentationTimeStamp.isNumeric {
-                    timestamps.append(sample.presentationTimeStamp.seconds)
+            while let sample = output.copyNextSampleBuffer() {
+                let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+                if CMSampleBufferGetDataBuffer(sample) != nil, pts.isNumeric {
+                    timestamps.append(pts.seconds)
                 }
             }
             timestamps.sort()
@@ -285,29 +286,36 @@ struct VideoAnnotationTests {
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 180,
             AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 5_000_000],
         ])
-        let attributes = CVPixelBufferCreationAttributes(pixelFormatType: .init(rawValue: kCVPixelFormatType_32BGRA),
-                                                        size: .init(width: 320, height: 180))
-        let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: attributes)
-        try writer.start()
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: 320,
+                kCVPixelBufferHeightKey as String: 180,
+            ]
+        )
+        writer.add(input)
+        #expect(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
         for index in 0..<frameCount {
             let image = try fixture(frame: index)
-            let buffer = try CVMutablePixelBuffer(attributes)
-            try buffer.withUnsafeBuffer { raw in
-                CVPixelBufferLockBaseAddress(raw, [])
-                defer { CVPixelBufferUnlockBaseAddress(raw, []) }
-                let context = try #require(CGContext(data: CVPixelBufferGetBaseAddress(raw), width: 320, height: 180,
-                    bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(raw),
-                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
-                context.draw(image, in: CGRect(x: 0, y: 0, width: 320, height: 180))
-            }
-            let pixel = CVReadOnlyPixelBuffer(buffer)
+            var rawBuffer: CVPixelBuffer?
+            let status = CVPixelBufferCreate(kCFAllocatorDefault, 320, 180, kCVPixelFormatType_32BGRA, nil, &rawBuffer)
+            #expect(status == kCVReturnSuccess)
+            let buffer = try #require(rawBuffer)
+            CVPixelBufferLockBaseAddress(buffer, [])
+            let context = try #require(CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: 320, height: 180,
+                bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 320, height: 180))
+            CVPixelBufferUnlockBaseAddress(buffer, [])
             try await RecordingExport.appendWhenReady {
-                try receiver.appendImmediately(pixel, with: CMTime(value: Int64(index), timescale: 30))
+                guard input.isReadyForMoreMediaData else { return false }
+                return adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(index), timescale: 30))
             }
         }
-        receiver.finish()
+        input.markAsFinished()
         writer.endSession(atSourceTime: CMTime(value: Int64(frameCount), timescale: 30))
         await writer.finishWriting()
         #expect(writer.status == .completed)

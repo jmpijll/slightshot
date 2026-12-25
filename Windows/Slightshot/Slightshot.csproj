@@ -3,18 +3,19 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
-    <UseWindowsForms>true</UseWindowsForms>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/Slightshot.ico</ApplicationIcon>
     <AssemblyName>Slightshot</AssemblyName>
-    <Version>1.7.1</Version>
+    <Version>1.8.0</Version>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../Slightshot.Core/Slightshot.Core.csproj" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="../../Resources/MenuBarTemplate.png" LogicalName="Slightshot.MenuBarTemplate.png" /></ItemGroup>
   <ItemGroup>
-    <Using Remove="System.Windows.Forms" />
-    <Using Remove="System.Drawing" />
+    <ProjectReference Include="../Slightshot.Core/Slightshot.Core.csproj" />
+    <InternalsVisibleTo Include="Slightshot.SmokeTests" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../Resources/MenuBarTemplate.png" LogicalName="Slightshot.MenuBarTemplate.png" />
   </ItemGroup>
 </Project>

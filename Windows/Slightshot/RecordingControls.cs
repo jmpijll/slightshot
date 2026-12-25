@@ -1,10 +1,9 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using Slightshot.Core;
 
 namespace Slightshot;
@@ -14,26 +13,35 @@ internal sealed class RecordingPanel : Window
     private readonly TextBlock elapsed = new() { Text = "Starting…", Foreground = Brushes.White, FontFamily = new FontFamily("Consolas"), FontSize = 12, Width = 72, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly ToolbarButton stop;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+
     internal RecordingPanel(CapturedDisplay display, RectD selection, Action onStop)
     {
-        // Per-pixel WPF transparency uses UpdateLayeredWindow, which conflicts
-        // with display affinity on supported Windows 10 versions. Use an opaque
-        // native window region for the same rounded HUD shape instead.
         Title = "Screen recording"; WindowStyle = WindowStyle.None; Background = Appearance.Brush("#17171A");
-        Width = 112; Height = 38; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true; ShowActivated = false;
+        ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true; ShowActivated = false;
         stop = new ToolbarButton(ProductIcon.Stop, "Stop recording", onStop) { IsEnabled = false, Selected = true };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4) };
         row.Children.Add(elapsed); elapsed.Margin = new Thickness(0, 0, 2, 0); row.Children.Add(stop);
         Content = new FrostedPanel(row);
-        double x = OverlayStyle.Fit(selection.Right - Width, Width, display.Width);
+
+        const double panelW = 112, panelH = 38;
+        double x = OverlayStyle.Fit(selection.Right - panelW, panelW, display.Width);
         double y = selection.Bottom + 8;
-        if (y + Height > display.Height - 4) y = selection.Top - Height - 8;
-        y = OverlayStyle.Fit(y, Height, display.Height);
-        Left = (display.Left + x * display.Scale) / display.Scale; Top = (display.Top + y * display.Scale) / display.Scale;
+        if (y + panelH > display.Height - 4) y = selection.Top - panelH - 8;
+        y = OverlayStyle.Fit(y, panelH, display.Height);
+
+        WindowPlacement.PlaceOnMonitor(
+            this,
+            display.Left + (int)Math.Round(x * display.Scale),
+            display.Top + (int)Math.Round(y * display.Scale),
+            (int)Math.Round(panelW * display.Scale),
+            (int)Math.Round(panelH * display.Scale),
+            display.Scale,
+            topmost: true,
+            activate: false);
+
         SourceInitialized += (_, _) =>
         {
             RecordingWindowExclusion.Exclude(this);
-            NativeMethods.SetWindowPos(new WindowInteropHelper(this).Handle, new IntPtr(-1), display.Left + (int)Math.Round(x * display.Scale), display.Top + (int)Math.Round(y * display.Scale), (int)Math.Round(Width * display.Scale), (int)Math.Round(Height * display.Scale), 0x0050);
             RecordingWindowExclusion.RoundCorners(this, 9);
         };
         SizeChanged += (_, _) => RecordingWindowExclusion.RoundCorners(this, 9);
@@ -41,6 +49,7 @@ internal sealed class RecordingPanel : Window
         MouseLeftButtonDown += (_, e) => { if (e.OriginalSource is not Button) DragMove(); };
         Closed += (_, _) => timer.Stop();
     }
+
     internal void Started(Func<TimeSpan> duration)
     {
         stop.IsEnabled = true;
@@ -58,6 +67,7 @@ internal sealed class RecordingSaveWindow : Window
     private readonly Slider quality;
     internal string Destination => Path.Combine(folder.Text, filename.Text.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ? filename.Text : filename.Text + ".mp4");
     internal RecordingQuality Quality => (RecordingQuality)(int)Math.Round(quality.Value);
+
     internal RecordingSaveWindow(Settings settings, int width, int height, string? proposed, bool? forceDark = null)
     {
         Title = "Save recording"; Width = 440; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -70,7 +80,11 @@ internal sealed class RecordingSaveWindow : Window
         directory.ColumnDefinitions.Add(new ColumnDefinition()); directory.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         directory.Children.Add(folder);
         var choose = new Button { Content = "Choose…", Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(8, 0, 0, 0) }; Grid.SetColumn(choose, 1); directory.Children.Add(choose);
-        choose.Click += (_, _) => { using var dialog = new System.Windows.Forms.FolderBrowserDialog { InitialDirectory = folder.Text, Description = "Save recordings to", UseDescriptionForTitle = true }; if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK) folder.Text = dialog.SelectedPath; };
+        choose.Click += (_, _) =>
+        {
+            var dialog = new OpenFolderDialog { Title = "Save recordings to", InitialDirectory = folder.Text };
+            if (dialog.ShowDialog(this) == true) folder.Text = dialog.FolderName;
+        };
         column.Children.Add(directory);
         var title = new TextBlock { FontWeight = FontWeights.SemiBold };
         var details = new TextBlock { FontSize = 11, Foreground = (Brush)Resources["SecondaryBrush"], Margin = new Thickness(0, 6, 0, 14) };
@@ -85,7 +99,12 @@ internal sealed class RecordingSaveWindow : Window
         var save = new Button { Content = "Save", IsDefault = true, Padding = new Thickness(14, 4, 14, 4) };
         save.Click += (_, _) =>
         {
-            if (string.IsNullOrWhiteSpace(filename.Text) || filename.Text.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || string.IsNullOrWhiteSpace(folder.Text)) { MessageBox.Show(this, "Choose a valid file name and folder.", "Save recording"); return; }
+            string trimmed = filename.Text.Trim();
+            if (string.IsNullOrWhiteSpace(trimmed) || trimmed.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || OutputNaming.IsReservedDeviceName(trimmed) || string.IsNullOrWhiteSpace(folder.Text))
+            {
+                MessageBox.Show(this, "Choose a valid file name and folder.", "Save recording");
+                return;
+            }
             if (File.Exists(Destination) && MessageBox.Show(this, "Replace the existing recording?", "Save recording", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             DialogResult = true;
         };
@@ -98,9 +117,9 @@ internal sealed class RecordingSaveWindow : Window
 internal sealed class RecordingProgressWindow : Window
 {
     private readonly ProgressBar progress = new() { Minimum = 0, Maximum = 100, IsIndeterminate = true, Height = 8 };
-    internal RecordingProgressWindow(Action cancel)
+    internal RecordingProgressWindow(Action cancel, string title = "Saving recording…")
     {
-        Title = "Saving recording…"; Width = 320; Height = 140; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Title = title; Width = 320; Height = 140; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Appearance.ApplyWindowTheme(this);
         var column = new StackPanel { Margin = new Thickness(20) }; column.Children.Add(progress);
         var button = new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(14, 4, 14, 4), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };

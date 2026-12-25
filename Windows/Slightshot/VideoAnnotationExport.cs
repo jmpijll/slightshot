@@ -16,7 +16,9 @@ internal static class VideoAnnotationExport
             await RecordingExport.SaveAsync(source, destination, quality, width, height, cancellation, progress);
             return;
         }
-        string staging = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, ".slightshot-" + Guid.NewGuid().ToString("N") + ".mp4");
+        string destDirectory = Path.GetDirectoryName(Path.GetFullPath(destination))!;
+        ExportStagingCleanup.RememberFolder(App.ExportFoldersManifest, destDirectory);
+        string staging = Path.Combine(destDirectory, ".slightshot-" + Guid.NewGuid().ToString("N") + ".mp4");
         try
         {
             cancellation.ThrowIfCancellationRequested();
@@ -29,8 +31,6 @@ internal static class VideoAnnotationExport
             var kept = (trim ?? VideoTrim.Whole(duration)).Within(duration);
             if (kept.Length <= TimeSpan.Zero) throw new InvalidOperationException("The trimmed recording has no video frames.");
             var visible = kept.Clip(annotations);
-            // MediaTranscoder rejects TrimStartTime/TrimStopTime on stream
-            // transcodes (E_POINTER), so any trim uses this frame-exact path.
             if (visible.Length == 0 && kept == VideoTrim.Whole(duration))
             {
                 await RecordingExport.SaveAsync(source, destination, quality, width, height, cancellation, progress);
@@ -39,17 +39,15 @@ internal static class VideoAnnotationExport
             TimeSpan length = kept.Length;
             TimeSpan? exclusiveEnd = kept == VideoTrim.Whole(duration) ? null : kept.End;
             metrics?.RecordMemory("metadataReady");
-            // Declared before worker leases, so disposal returns these mutable
-            // pixels only after encoder, renderer and decoder have drained.
             using var pixelLease = VideoPixelBuffers.Shared.Rent(checked(sourceWidth * sourceHeight * 4));
-            using var sequential = await VideoSequentialDecoder.OpenAsync(source, sourceWidth, sourceHeight, metrics);
+            // Allow seeking directly to kept.Start when trimming the head of a recording
+            // so earlier frames are skipped instead of decoded and converted.
+            using var sequential = await VideoSequentialDecoder.OpenAsync(source, sourceWidth, sourceHeight, metrics, canSeek: kept.Start > TimeSpan.Zero);
             metrics?.RecordMemory("sequentialReaderReady");
             using var renderer = new VideoRenderWorker();
             byte[] pixels = pixelLease.Pixels;
-            // Source warmup finishes before encoder creation, so instrumentation
-            // attributes their native memory separately and reuses the first frame.
             long measured = Stopwatch.GetTimestamp();
-            await sequential.GetFrameAsync(TimeSpan.Zero, pixels, cancellation, exclusiveEnd);
+            await sequential.GetFrameAsync(kept.Start, pixels, cancellation, exclusiveEnd);
             metrics?.AddDecode(Stopwatch.GetElapsedTime(measured).TotalMilliseconds);
             metrics?.RecordMemory("decoderWarmupComplete");
             int rate = quality.FramesPerSecond();
@@ -82,7 +80,6 @@ internal static class VideoAnnotationExport
                 await writer.FinishAsync(cancellation);
                 metrics?.RecordMemory("writerFinalized");
             }
-            // The native writer and its file handle are closed before publishing.
             metrics?.RecordMemory("writerReleased");
             cancellation.ThrowIfCancellationRequested();
             if (File.Exists(destination)) File.Replace(staging, destination, null);
@@ -114,7 +111,6 @@ internal sealed class VideoExportMetrics
     internal int Frames => Volatile.Read(ref frames);
     internal double DecodeMilliseconds { get; private set; }
     internal double RenderMilliseconds { get; private set; }
-    internal double BufferWaitMilliseconds { get; private set; }
     internal double ResizeMilliseconds { get; private set; }
     internal double WriterMilliseconds { get; private set; }
     internal double ColorConversionMilliseconds { get; private set; }
@@ -132,7 +128,6 @@ internal sealed class VideoExportMetrics
     internal ulong WriterSamplesProcessed { get; private set; }
     internal void AddDecode(double elapsed) => DecodeMilliseconds += elapsed;
     internal void AddRender(double elapsed) => RenderMilliseconds += elapsed;
-    internal void AddBufferWait(double elapsed) => BufferWaitMilliseconds += elapsed;
     internal void AddResize(double elapsed) => ResizeMilliseconds += elapsed;
     internal void AddWriter(double elapsed) => WriterMilliseconds += elapsed;
     internal void AddColorConversion(double elapsed) => ColorConversionMilliseconds += elapsed;

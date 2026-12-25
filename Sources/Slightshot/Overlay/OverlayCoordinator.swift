@@ -13,22 +13,44 @@ final class OverlayCoordinator: OverlayViewDelegate {
     private var currentPresentation: any OverlayPresentation {
         views.first?.capturedDisplay == nil ? clipboardPresentation : presentation
     }
-    private let output: @MainActor (CaptureAction, CGImage) -> Bool
+    private let output: @MainActor (CaptureAction, CGImage, CGFloat) -> Bool
     private let record: @MainActor (CapturedDisplay, CGRect) -> Void
     private let captureAll: @MainActor () async throws -> [CapturedDisplay]
     private let captureActive: @MainActor () async throws -> CapturedDisplay
 
-    init(presentation: any OverlayPresentation = OverlayWindows(),
-         clipboardPresentation: any OverlayPresentation = ClipboardEditorWindows(),
-         output: @escaping @MainActor (CaptureAction, CGImage) -> Bool = OutputService.perform,
-         record: @escaping @MainActor (CapturedDisplay, CGRect) -> Void = {
-             RecordingCoordinator.shared.begin(display: $0, selection: $1)
-         },
-         captureAll: @escaping @MainActor () async throws -> [CapturedDisplay] = ScreenCapture.captureAllDisplays,
-         captureActive: @escaping @MainActor () async throws -> CapturedDisplay = ScreenCapture.captureActiveDisplay) {
+    convenience init(
+        presentation: any OverlayPresentation = OverlayWindows(),
+        clipboardPresentation: any OverlayPresentation = ClipboardEditorWindows(),
+        output: @escaping @MainActor (CaptureAction, CGImage) -> Bool,
+        record: @escaping @MainActor (CapturedDisplay, CGRect) -> Void = {
+            RecordingCoordinator.shared.begin(display: $0, selection: $1)
+        },
+        captureAll: @escaping @MainActor () async throws -> [CapturedDisplay] = ScreenCapture.captureAllDisplays,
+        captureActive: @escaping @MainActor () async throws -> CapturedDisplay = ScreenCapture.captureActiveDisplay
+    ) {
+        self.init(
+            presentation: presentation,
+            clipboardPresentation: clipboardPresentation,
+            scaledOutput: { action, image, _ in output(action, image) },
+            record: record,
+            captureAll: captureAll,
+            captureActive: captureActive
+        )
+    }
+
+    init(
+        presentation: any OverlayPresentation = OverlayWindows(),
+        clipboardPresentation: any OverlayPresentation = ClipboardEditorWindows(),
+        scaledOutput: @escaping @MainActor (CaptureAction, CGImage, CGFloat) -> Bool = OutputService.perform,
+        record: @escaping @MainActor (CapturedDisplay, CGRect) -> Void = {
+            RecordingCoordinator.shared.begin(display: $0, selection: $1)
+        },
+        captureAll: @escaping @MainActor () async throws -> [CapturedDisplay] = ScreenCapture.captureAllDisplays,
+        captureActive: @escaping @MainActor () async throws -> CapturedDisplay = ScreenCapture.captureActiveDisplay
+    ) {
         self.presentation = presentation
         self.clipboardPresentation = clipboardPresentation
-        self.output = output
+        self.output = scaledOutput
         self.record = record
         self.captureAll = captureAll
         self.captureActive = captureActive
@@ -51,7 +73,7 @@ final class OverlayCoordinator: OverlayViewDelegate {
             do {
                 let displays = try await captureAll()
                 Log.debug("Captured \(displays.count) display(s)", Log.overlay)
-                present(displays)
+                present(displays, enableWindowSnap: true)
             } catch CaptureError.permissionDenied {
                 Log.debug("Screen Recording permission denied", Log.overlay)
                 ScreenRecordingPermission.request()
@@ -63,11 +85,17 @@ final class OverlayCoordinator: OverlayViewDelegate {
         }
     }
 
-    func present(_ displays: [CapturedDisplay]) {
+    func present(_ displays: [CapturedDisplay], enableWindowSnap: Bool = false) {
         guard !isActive, !isDelivering else { return }
         let mouse = NSEvent.mouseLocation
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         views = displays.map { display in
             let view = OverlayView(display: display)
+            if enableWindowSnap, primaryHeight > 0 {
+                view.snapWindows = WindowSnapper.windows(
+                    on: display.frame, primaryScreenHeight: primaryHeight
+                )
+            }
             view.delegate = self
             return view
         }
@@ -112,7 +140,7 @@ final class OverlayCoordinator: OverlayViewDelegate {
             defer { isCapturing = false }
             do {
                 let display = try await captureActive()
-                deliver(action, image: display.image)
+                deliver(action, image: display.image, scale: display.scale)
             } catch CaptureError.permissionDenied {
                 ScreenRecordingPermission.request()
                 ScreenRecordingPermission.presentDeniedAlert()
@@ -168,7 +196,8 @@ final class OverlayCoordinator: OverlayViewDelegate {
         // Hide the native windows for modal focus while retaining the frozen
         // pixels and the real editor instances until output succeeds.
         currentPresentation.hide()
-        let succeeded = output(action, image)
+        let scale = view.capturedDisplay?.scale ?? 1
+        let succeeded = output(action, image, scale)
         isDelivering = false
         if succeeded { dismiss() } else { currentPresentation.show(views, focused: view) }
     }
@@ -180,7 +209,7 @@ final class OverlayCoordinator: OverlayViewDelegate {
         record(display, selection)
     }
 
-    private func deliver(_ action: CaptureAction, image: CGImage) {
-        _ = output(action, image)
+    private func deliver(_ action: CaptureAction, image: CGImage, scale: CGFloat) {
+        _ = output(action, image, scale)
     }
 }

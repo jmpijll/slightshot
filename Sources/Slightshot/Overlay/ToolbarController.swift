@@ -5,6 +5,8 @@ protocol ToolbarControllerDelegate: AnyObject {
     func toolbarDidChangeTool(_ tool: Tool?)
     func toolbarDidChangeColor(_ color: NSColor)
     func toolbarDidChangeLineWidth(_ width: CGFloat)
+    func toolbarDidToggleBackdrop(_ enabled: Bool)
+    func toolbarDidRequestOCR()
     func toolbarDidRequestUndo()
     func toolbarDidRequestRedo()
     func toolbarDidRequest(_ action: CaptureAction)
@@ -23,10 +25,12 @@ final class ToolbarController {
     private var palette: PalettePanel?
     private var toolButtons: [Tool: ToolbarButton] = [:]
     private var colorButton: ColorSwatchButton?
+    private var backdropButton: ToolbarButton?
     private var redoButton: ToolbarButton?
     private var canRedo = false
 
     private(set) var activeTool: Tool?
+    private(set) var backdropEnabled = false
     private var color: NSColor
     private var lineWidth: CGFloat
     private let allowsRecording: Bool
@@ -70,6 +74,12 @@ final class ToolbarController {
         delegate?.toolbarDidChangeLineWidth(width)
     }
 
+    func toggleBackdrop() {
+        backdropEnabled.toggle()
+        backdropButton?.isSelectedItem = backdropEnabled
+        delegate?.toolbarDidToggleBackdrop(backdropEnabled)
+    }
+
     private func toggle(_ tool: Tool) {
         select(activeTool == tool ? nil : tool)
     }
@@ -79,8 +89,8 @@ final class ToolbarController {
     /// Positions both bars around `selection`, or hides them when there is
     /// nothing to act on yet.
     func layout(around selection: CGRect?, in bounds: CGRect, visible: Bool) {
-        guard visible, let selection, selection.width > (allowsRecording ? 7 : 0),
-              selection.height > (allowsRecording ? 7 : 0) else {
+        let minSide: CGFloat = allowsRecording ? 4 : 1
+        guard visible, let selection, selection.width >= minSide, selection.height >= minSide else {
             toolPanel?.isHidden = true
             actionPanel?.isHidden = true
             palette?.isHidden = true
@@ -128,7 +138,8 @@ final class ToolbarController {
 
         var toolViews: [NSView] = []
         for tool in Tool.allCases {
-            let button = ToolbarButton(icon: tool.icon, tooltip: tool.title) { [weak self] in
+            let button = ToolbarButton(icon: tool.icon, tooltip: tool.tooltip,
+                                       accessibilityLabel: tool.title) { [weak self] in
                 self?.toggle(tool)
             }
             button.accentColor = color
@@ -158,7 +169,25 @@ final class ToolbarController {
         host.addSubview(tools)
         toolPanel = tools
 
+        let backdrop = ToolbarButton(icon: .backdrop, tooltip: "Backdrop",
+                                     accessibilityLabel: "Backdrop") { [weak self] in
+            self?.toggleBackdrop()
+        }
+        backdrop.accentColor = color
+        backdrop.isSelectedItem = backdropEnabled
+        backdropButton = backdrop
+
         var actionViews: [NSView] = [
+            backdrop,
+            ToolbarButton(icon: .ocr, tooltip: "Copy text (OCR)  ⇧⌘T",
+                          accessibilityLabel: "Copy text (OCR)") { [weak self] in
+                self?.delegate?.toolbarDidRequestOCR()
+            },
+            ToolbarButton(icon: .pin, tooltip: "Pin to screen  ⇧⌘P",
+                          accessibilityLabel: "Pin to screen") { [weak self] in
+                self?.delegate?.toolbarDidRequest(.pin)
+            },
+            ToolbarPanel.separator(orientation: .horizontal),
             ToolbarButton(icon: .print, tooltip: "Print  ⌘P") { [weak self] in
                 self?.delegate?.toolbarDidRequest(.print)
             },
@@ -176,7 +205,7 @@ final class ToolbarController {
         if allowsRecording {
             actionViews.insert(ToolbarButton(icon: .record, tooltip: "Record selected area") { [weak self] in
                 self?.delegate?.toolbarDidRequestRecording()
-            }, at: 3)
+            }, at: 7)
         }
         let actions = ToolbarPanel(orientation: .horizontal, views: actionViews)
         host.addSubview(actions)
@@ -221,6 +250,7 @@ final class ToolbarController {
     private func apply(color newColor: NSColor) {
         color = newColor
         colorButton?.color = newColor
+        backdropButton?.accentColor = newColor
         for button in toolButtons.values { button.accentColor = newColor }
         Settings.shared.annotationColor = newColor
         delegate?.toolbarDidChangeColor(newColor)

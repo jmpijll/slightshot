@@ -66,16 +66,21 @@ enum VideoFrameRenderer {
     nonisolated static func render(
         image: CGImage, at time: TimeInterval, prepared: [PreparedAnnotation], context: CGContext
     ) throws -> CGImage {
+        let active = prepared.filter { $0.isActive(at: time) }
+        guard !active.isEmpty else { return image }
+
         let bounds = CGRect(x: 0, y: 0, width: context.width, height: context.height)
         context.saveGState()
         context.setBlendMode(.copy)
         context.draw(image, in: bounds)
         context.restoreGState()
-        for value in prepared where value.isActive(at: time) {
+
+        var contextModified = false
+        for value in active {
             let destination = CGRect(x: value.rect.minX, y: CGFloat(context.height) - value.rect.maxY,
                                      width: value.rect.width, height: value.rect.height)
             if let effect = value.effect {
-                guard let current = context.makeImage(),
+                guard let current = contextModified ? context.makeImage() : image,
                       let patch = RasterEffects.render(effect, image: current, pixels: value.rect,
                                                        scale: value.rasterScale) else {
                     throw RecordingError.failed("A video privacy effect could not be applied.")
@@ -84,8 +89,10 @@ enum VideoFrameRenderer {
                 context.setBlendMode(.copy)
                 context.draw(patch, in: destination)
                 context.restoreGState()
+                contextModified = true
             } else if let overlay = value.overlay {
                 context.draw(overlay, in: destination)
+                contextModified = true
             }
         }
         guard let result = context.makeImage() else {

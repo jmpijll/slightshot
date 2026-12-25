@@ -41,13 +41,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         Log.app.info("Slightshot \(AppInfo.versionString, privacy: .public) launched")
+        SaveNotification.configure()
         removeAbandonedRecordings()
 
         statusItem = StatusItemController(
             onCaptureArea: { [weak self] in self?.route(.capture(.captureArea)) },
             onSaveFullScreen: { [weak self] in self?.route(.capture(.saveFullScreen)) },
             onCopyFullScreen: { [weak self] in self?.route(.capture(.copyFullScreen)) },
-            onDelayedCapture: { [weak self] in self?.delayedCapture.start() },
+            onDelayedCapture: { [weak self] in
+                self?.delayedCapture.start(seconds: Settings.shared.delayedCaptureSeconds)
+            },
             onEditClipboard: { [weak self] in
                 self?.delayedCapture.cancel()
                 OverlayCoordinator.shared.editImageFromClipboard()
@@ -137,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let launched = NSRunningApplication.current.launchDate ?? Date()
         let stagingParents = Set(RecordingExport.stagingParents + [Settings.shared.saveDirectory])
         Task.detached(priority: .utility) {
+            SaveNotification.sweepStaleAttachments(olderThan: launched)
             ScreenRecordingSession.removeAbandonedDirectories(
                 prefix: ScreenRecordingSession.directoryPrefix, in: FileManager.default.temporaryDirectory,
                 createdBefore: launched)
@@ -156,6 +160,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .captureArea: (settings.captureAreaHotKey, { [weak self] in self?.route(.capture(.captureArea)) }),
             .saveFullScreen: (settings.saveFullScreenHotKey, { [weak self] in self?.route(.capture(.saveFullScreen)) }),
             .copyFullScreen: (settings.copyFullScreenHotKey, { [weak self] in self?.route(.capture(.copyFullScreen)) }),
+            .delayedCapture: (settings.delayedCaptureHotKey, { [weak self] in
+                self?.delayedCapture.start(seconds: Settings.shared.delayedCaptureSeconds)
+            }),
         ])
     }
 
@@ -165,11 +172,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !ScreenRecordingPermission.isGranted else { return }
         // Asking here means the system prompt appears while the user is still
         // thinking about Slightshot, instead of the first time they hit ⌘⇧9.
+        // Do not show a custom alert on top of macOS's own permission prompt;
+        // explicit capture attempts will guide the user if permission stays denied.
         ScreenRecordingPermission.request()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            guard !ScreenRecordingPermission.isGranted else { return }
-            ScreenRecordingPermission.presentDeniedAlert()
-        }
     }
 
     private func requestNotificationAuthorizationIfNeeded() {
@@ -221,7 +226,6 @@ final class QuitGuard {
         self.quit = quit
     }
 
-    /// Replaced only by the headless `--quit-guard-probe`.
     static var shared = QuitGuard(
         unsavedWork: { RecordingCoordinator.shared.unsavedWork ?? OverlayCoordinator.shared.unsavedWork },
         ask: { work in OverlayCoordinator.shared.withOverlayHidden { ask(about: work) } },

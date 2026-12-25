@@ -7,9 +7,9 @@ nonisolated enum Log {
     static let isDebug = ProcessInfo.processInfo.environment["SLIGHTSHOT_DEBUG"] == "1"
 
     static func debug(_ message: @autoclosure () -> String, _ logger: Logger = Log.app) {
+        guard isDebug else { return }
         let text = message()
         logger.debug("\(text, privacy: .public)")
-        guard isDebug else { return }
         FileHandle.standardError.write(Data("[slightshot] \(text)\n".utf8))
     }
 

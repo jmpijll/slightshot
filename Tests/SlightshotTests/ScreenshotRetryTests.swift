@@ -137,7 +137,8 @@ struct ScreenshotRetryTests {
     }
 
     private func choose(_ title: String, in view: NSView) throws {
-        let button = try #require(descendants(view).compactMap { $0 as? NSButton }.first { $0.toolTip == title })
+        let button = try #require(descendants(view).compactMap { $0 as? NSButton }
+            .first { $0.accessibilityLabel() == title })
         button.performClick(nil)
     }
 

@@ -26,6 +26,9 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        let excluded: Set<ObjectIdentifier> = window.map { [ObjectIdentifier($0)] } ?? []
+        if !AppWindowVisibility.hasOtherVisibleWindows(excluding: excluded) {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 }

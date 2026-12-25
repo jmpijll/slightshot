@@ -11,8 +11,12 @@ internal sealed class OverlaySurface(EditorImageSource display, Settings setting
     public RectD? Selection { get; set; }
     public AnnotationHistory Annotations { get; } = new();
     public Annotation? LiveAnnotation { get; set; }
+    public int SelectedAnnotationIndex { get; set; } = -1;
+    public DetectedWindow? HoveredWindow { get; set; }
+    public string? StatusToast { get; set; }
     public bool ShowHint { get; set; }
     public PointD? MagnifierPoint { get; set; }
+
     protected override void OnRender(DrawingContext dc)
     {
         double zoom = 1;
@@ -32,9 +36,14 @@ internal sealed class OverlaySurface(EditorImageSource display, Settings setting
             dc.DrawImage(display.Image, sourceBounds); dc.Pop();
         }
         else dc.DrawImage(display.Image, sourceBounds);
+
         Geometry veil = new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight));
-        if (Selection is { } selection) veil = new CombinedGeometry(GeometryCombineMode.Exclude, veil, new RectangleGeometry(AnnotationRenderer.Rect(selection)));
+        if (Selection is { } selection)
+            veil = new CombinedGeometry(GeometryCombineMode.Exclude, veil, new RectangleGeometry(AnnotationRenderer.Rect(selection)));
+        else if (HoveredWindow is { } hovered)
+            veil = new CombinedGeometry(GeometryCombineMode.Exclude, veil, new RectangleGeometry(AnnotationRenderer.Rect(hovered.Bounds)));
         dc.DrawGeometry(AnnotationRenderer.Brush("#000000", settings.DimOpacity), null, veil);
+
         if (Selection is { Width: > 0, Height: > 0 } r)
         {
             dc.PushClip(new RectangleGeometry(AnnotationRenderer.Rect(r)));
@@ -45,8 +54,17 @@ internal sealed class OverlaySurface(EditorImageSource display, Settings setting
             }
             else
             {
-                foreach (var annotation in Annotations) AnnotationRenderer.Draw(dc, annotation, scale);
-                if (LiveAnnotation != null) AnnotationRenderer.Draw(dc, LiveAnnotation, scale);
+                foreach (var annotation in Annotations) AnnotationRenderer.Draw(dc, annotation, scale, r);
+                if (LiveAnnotation != null) AnnotationRenderer.Draw(dc, LiveAnnotation, scale, r);
+            }
+            if (SelectedAnnotationIndex >= 0 && SelectedAnnotationIndex < Annotations.Count)
+            {
+                var selectedBounds = MeasureAnnotationBounds(Annotations[SelectedAnnotationIndex], scale);
+                selectedBounds.Inflate(4 / zoom, 4 / zoom);
+                var dashPen = new Pen(AnnotationRenderer.Brush("#FFFFFF", 0.95), 1.5 / scale) { DashStyle = DashStyles.Dash };
+                var shadowPen = new Pen(AnnotationRenderer.Brush("#000000", 0.55), 3 / scale) { DashStyle = DashStyles.Dash };
+                dc.DrawRectangle(null, shadowPen, selectedBounds);
+                dc.DrawRectangle(null, dashPen, selectedBounds);
             }
             dc.Pop();
             var outline = AnnotationRenderer.Rect(r); outline.Inflate(0.5 / scale, 0.5 / scale);
@@ -66,14 +84,58 @@ internal sealed class OverlaySurface(EditorImageSource display, Settings setting
                 dc.DrawText(text, new(x + 7 / zoom, y + 3 / zoom));
             }
         }
+        else if (HoveredWindow is { } hovered)
+        {
+            var winRect = AnnotationRenderer.Rect(hovered.Bounds);
+            dc.DrawRectangle(null, new Pen(AnnotationRenderer.Brush("#0A84FF", 0.95), 2 / scale), winRect);
+            string badge = string.IsNullOrEmpty(hovered.Title) ? "Click or Space to capture window" : $"{hovered.Title}  ·  Click or Space";
+            var text = AnnotationRenderer.Text(badge, 12, Brushes.White, scale);
+            double w = Math.Min(ActualWidth - 16, text.Width + 20), h = text.Height + 10;
+            double x = OverlayStyle.Fit(winRect.Left + (winRect.Width - w) / 2, w, ActualWidth, 8);
+            double y = winRect.Top > h + 10 ? winRect.Top - h - 6 : winRect.Top + 8;
+            dc.DrawRoundedRectangle(AnnotationRenderer.Brush("#17171A", 0.85), new Pen(AnnotationRenderer.Brush("#FFFFFF", 0.2), 1), new Rect(x, y, w, h), 6, 6);
+            dc.DrawText(text, new Point(x + 10, y + 5));
+        }
         else if (ShowHint)
         {
-            var text = AnnotationRenderer.Text("Drag to select an area  ·  Esc to cancel", 13, AnnotationRenderer.Brush("#FFFFFF", 0.9), scale);
+            var text = AnnotationRenderer.Text("Drag to select  ·  Click/Space to snap window  ·  C to copy color  ·  Esc to cancel", 13, AnnotationRenderer.Brush("#FFFFFF", 0.9), scale);
             double x = (ActualWidth - text.Width) / 2 - 14, y = ActualHeight * 0.14 - text.Height / 2 - 8;
             dc.DrawRoundedRectangle(AnnotationRenderer.Brush("#000000", 0.6), null, new Rect(x, y, text.Width + 28, text.Height + 16), 9, 9);
             dc.DrawText(text, new(x + 14, y + 8));
         }
+
+        if (!string.IsNullOrEmpty(StatusToast))
+        {
+            var toastText = AnnotationRenderer.Text(StatusToast, 12 / zoom, Brushes.White, scale);
+            double w = toastText.Width + 24 / zoom, h = toastText.Height + 12 / zoom;
+            double x = (ActualWidth - w) / 2, y = 24 / zoom;
+            dc.DrawRoundedRectangle(AnnotationRenderer.Brush("#17171A", 0.9), new Pen(AnnotationRenderer.Brush("#FFFFFF", 0.25), 1 / scale), new Rect(x, y, w, h), 8 / zoom, 8 / zoom);
+            dc.DrawText(toastText, new Point(x + 12 / zoom, y + 6 / zoom));
+        }
+
         if (settings.ShowMagnifier && MagnifierPoint is { } point) DrawMagnifier(dc, point, scale);
+    }
+
+    internal Rect MeasureAnnotationBounds(Annotation annotation, double pixelsPerDip = 1)
+    {
+        if (annotation.Tool == Tool.Text && annotation.Points.Length > 0)
+        {
+            var formatted = AnnotationRenderer.Text(annotation.Text, annotation.FontSize, Brushes.White, pixelsPerDip, maxWidth: annotation.MaxWidth);
+            return new Rect(annotation.Points[0].X, annotation.Points[0].Y, Math.Max(16, formatted.Width), Math.Max(16, formatted.Height));
+        }
+        return AnnotationRenderer.Rect(AnnotationGeometry.Bounds(annotation));
+    }
+
+    internal string SampleHexColor(PointD point)
+    {
+        int px = Math.Clamp((int)Math.Floor(point.X * display.Scale), 0, display.PixelWidth - 1);
+        int py = Math.Clamp((int)Math.Floor(point.Y * display.Scale), 0, display.PixelHeight - 1);
+        var colorSource = display.Image.Format == PixelFormats.Bgra32 || display.Image.Format == PixelFormats.Bgr32
+            ? display.Image
+            : new FormatConvertedBitmap(display.Image, PixelFormats.Bgra32, null, 0);
+        byte[] pixel = new byte[4];
+        colorSource.CopyPixels(new Int32Rect(px, py, 1, 1), pixel, 4, 0);
+        return $"#{pixel[2]:X2}{pixel[1]:X2}{pixel[0]:X2}";
     }
 
     internal string DimensionsLabel(RectD selection)
@@ -98,16 +160,13 @@ internal sealed class OverlaySurface(EditorImageSource display, Settings setting
         var crop = new CroppedBitmap(display.Image, new Int32Rect(left, top, right - left, bottom - top));
         var image = new DrawingImage(new ImageDrawing(crop, new Rect((left - px + 8) * cell, (top - py + 8) * cell, (right - left) * cell, (bottom - top) * cell)));
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
-        // Applying nearest-neighbour to this surface also keeps the loupe cells crisp.
         dc.DrawImage(image, new Rect((left - px + 8) * cell, (top - py + 8) * cell, (right - left) * cell, (bottom - top) * cell));
         var gridPen = new Pen(AnnotationRenderer.Brush("#FFFFFF", 0.12), 1 / pixelsPerDip);
         for (int i = 1; i < 17; i++) { dc.DrawLine(gridPen, new(i * cell, 0), new(i * cell, side)); dc.DrawLine(gridPen, new(0, i * cell), new(side, i * cell)); }
         dc.DrawRectangle(null, new Pen(AnnotationRenderer.Brush(settings.AnnotationColor), 1.5), new Rect(63.5, 63.5, 9, 9));
         dc.DrawRectangle(AnnotationRenderer.Brush("#000000", 0.92), null, new Rect(0, 136, side, 38));
         dc.DrawText(AnnotationRenderer.Text($"{Math.Round(point.X)}, {Math.Round(point.Y)}", 11, Brushes.White, pixelsPerDip, true), new(8, 138));
-        var colorSource = new FormatConvertedBitmap(display.Image, PixelFormats.Bgra32, null, 0); byte[] pixel = new byte[4];
-        colorSource.CopyPixels(new Int32Rect(px, py, 1, 1), pixel, 4, 0);
-        string hex = $"#{pixel[2]:X2}{pixel[1]:X2}{pixel[0]:X2}";
+        string hex = SampleHexColor(point);
         dc.DrawRoundedRectangle(AnnotationRenderer.Brush(hex), new Pen(AnnotationRenderer.Brush("#FFFFFF", 0.5), 1), new Rect(8, 158, 11, 11), 2, 2);
         dc.DrawText(AnnotationRenderer.Text(hex, 11, AnnotationRenderer.Brush("#FFFFFF", 0.85), pixelsPerDip, true), new(25, 157));
         dc.Pop(); dc.DrawRoundedRectangle(null, new Pen(AnnotationRenderer.Brush("#FFFFFF", 0.35), 1), new Rect(0, 0, side, height), 8, 8); dc.Pop();

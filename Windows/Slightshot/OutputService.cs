@@ -17,7 +17,7 @@ internal sealed class OutputService(Settings settings, Action<string, string> no
         {
             switch (action)
             {
-                case CaptureAction.Copy: Copy(bitmap); break;
+                case CaptureAction.Copy: Copy(bitmap, sendNotification: true); break;
                 case CaptureAction.Save: Save(bitmap); break;
                 case CaptureAction.SaveAs:
                     if (!SaveAs(bitmap)) return false;
@@ -25,9 +25,9 @@ internal sealed class OutputService(Settings settings, Action<string, string> no
                 case CaptureAction.Print:
                     var print = new PrintDialog();
                     if (print.ShowDialog() != true) return false;
-                    double scale = Math.Min(print.PrintableAreaWidth / bitmap.PixelWidth, print.PrintableAreaHeight / bitmap.PixelHeight);
+                    double scale = Math.Min(1.0, Math.Min(print.PrintableAreaWidth / bitmap.PixelWidth, print.PrintableAreaHeight / bitmap.PixelHeight));
                     var image = new Image { Source = bitmap, Width = bitmap.PixelWidth * scale, Height = bitmap.PixelHeight * scale, Stretch = Stretch.Fill };
-                    image.Measure(new System.Windows.Size(image.Width, image.Height)); image.Arrange(new Rect(0, 0, image.Width, image.Height));
+                    image.Measure(new Size(image.Width, image.Height)); image.Arrange(new Rect(0, 0, image.Width, image.Height));
                     print.PrintVisual(image, "Slightshot screenshot"); break;
             }
             if (settings.PlaySound) System.Media.SystemSounds.Asterisk.Play();
@@ -42,14 +42,10 @@ internal sealed class OutputService(Settings settings, Action<string, string> no
         }
     }
 
-    private void Copy(BitmapSource bitmap)
+    private void Copy(BitmapSource bitmap, bool sendNotification)
     {
-        var data = new DataObject();
-        data.SetImage(bitmap);
-        using var png = new MemoryStream(); Encode(bitmap, ImageFormat.Png, settings.JpegQuality).Save(png);
-        data.SetData("PNG", new MemoryStream(png.ToArray()));
-        Clipboard.SetDataObject(data, true);
-        Feedback("Copied to clipboard", "");
+        ClipboardHelper.SetImageWithRetry(bitmap, settings.JpegQuality);
+        if (sendNotification) Feedback("Copied to clipboard", "");
     }
 
     private void Save(BitmapSource bitmap)
@@ -63,31 +59,84 @@ internal sealed class OutputService(Settings settings, Action<string, string> no
             try { stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None); }
             catch (IOException) when (File.Exists(path)) { continue; }
             try { using (stream) Encode(bitmap, settings.ImageFormat, settings.JpegQuality).Save(stream); }
-            catch { File.Delete(path); throw; }
+            catch
+            {
+                try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                throw;
+            }
             Saved(bitmap, path); return;
         }
     }
 
     private bool SaveAs(BitmapSource bitmap)
     {
-        var dialog = new SaveFileDialog { Title = "Save screenshot", FileName = Name(bitmap), InitialDirectory = settings.SaveDirectory, DefaultExt = settings.ImageFormat.Extension(), Filter = "PNG image (*.png)|*.png|JPEG image (*.jpg)|*.jpg|TIFF image (*.tiff)|*.tiff", FilterIndex = (int)settings.ImageFormat + 1, AddExtension = true, OverwritePrompt = true };
+        var dialog = new SaveFileDialog
+        {
+            Title = "Save screenshot",
+            FileName = Name(bitmap),
+            InitialDirectory = settings.SaveDirectory,
+            DefaultExt = settings.ImageFormat.Extension(),
+            Filter = "PNG image (*.png)|*.png|JPEG image (*.jpg)|*.jpg|TIFF image (*.tiff)|*.tiff",
+            FilterIndex = (int)settings.ImageFormat + 1,
+            AddExtension = true,
+            OverwritePrompt = true
+        };
         if ((showSaveDialog != null ? showSaveDialog(dialog) : dialog.ShowDialog()) != true) return false;
-        var format = (ImageFormat)(dialog.FilterIndex - 1);
-        // Encode before replacing an existing file so encoder failures cannot truncate it.
-        using var encoded = new MemoryStream(); Encode(bitmap, format, settings.JpegQuality).Save(encoded);
-        File.WriteAllBytes(dialog.FileName, encoded.ToArray()); Saved(bitmap, dialog.FileName); return true;
+        var format = ResolveFormat(dialog.FileName, dialog.FilterIndex);
+        string fullPath = Path.GetFullPath(dialog.FileName);
+        string directory = Path.GetDirectoryName(fullPath)!;
+        string temporary = Path.Combine(directory, ".slightshot-" + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                Encode(bitmap, format, settings.JpegQuality).Save(stream);
+            File.Move(temporary, fullPath, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            throw;
+        }
+        Saved(bitmap, fullPath);
+        return true;
+    }
+
+    internal static ImageFormat ResolveFormat(string fileName, int filterIndex)
+    {
+        string ext = Path.GetExtension(fileName).ToLowerInvariant();
+        return ext switch
+        {
+            ".png" => ImageFormat.Png,
+            ".jpg" or ".jpeg" => ImageFormat.Jpeg,
+            ".tif" or ".tiff" => ImageFormat.Tiff,
+            _ => (ImageFormat)Math.Clamp(filterIndex - 1, 0, 2)
+        };
     }
 
     private void Saved(BitmapSource bitmap, string path)
     {
-        if (settings.CopyAfterSave) Copy(bitmap);
-        Feedback("Screenshot saved", path);
+        if (settings.CopyAfterSave)
+        {
+            Copy(bitmap, sendNotification: false);
+            Feedback("Saved and copied to clipboard", path);
+        }
+        else
+        {
+            Feedback("Screenshot saved", path);
+        }
     }
+
     private void Feedback(string title, string text) { if (settings.ShowNotification) notify(title, text); }
     private string Name(BitmapSource bitmap) => OutputNaming.FileName(settings.FilenameTemplate, DateTimeOffset.Now, bitmap.PixelWidth, bitmap.PixelHeight);
+
     internal static BitmapEncoder Encode(BitmapSource image, ImageFormat format, double quality)
     {
-        BitmapEncoder encoder = format switch { ImageFormat.Jpeg => new JpegBitmapEncoder { QualityLevel = (int)Math.Round(Math.Clamp(quality, 0.3, 1) * 100) }, ImageFormat.Tiff => new TiffBitmapEncoder { Compression = TiffCompressOption.Lzw }, _ => new PngBitmapEncoder() };
+        BitmapEncoder encoder = format switch
+        {
+            ImageFormat.Jpeg => new JpegBitmapEncoder { QualityLevel = (int)Math.Round(Math.Clamp(quality, 0.3, 1) * 100) },
+            ImageFormat.Tiff => new TiffBitmapEncoder { Compression = TiffCompressOption.Lzw },
+            _ => new PngBitmapEncoder()
+        };
         encoder.Frames.Add(BitmapFrame.Create(image)); return encoder;
     }
 }

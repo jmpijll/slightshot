@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -14,19 +15,24 @@ internal sealed class VideoEditorWindow : Window
 {
     private readonly VideoFrameSource source;
     private readonly Settings settings;
-    private readonly Func<VideoEdit, Task<bool>> save;
+    private readonly Func<VideoEdit, Task<bool>> saveMp4;
+    private readonly Func<VideoEdit, Task<bool>>? saveGif;
+    private readonly Func<VideoEdit, Task<bool>>? copyVideo;
     private readonly CancellationTokenSource lifetime = new();
-    private readonly DispatcherTimer playback = new() { Interval = TimeSpan.FromMilliseconds(80) };
+    private readonly DispatcherTimer playback = new() { Interval = TimeSpan.FromMilliseconds(33) }; // 30 fps
     private readonly Stopwatch clock = new();
     private readonly Dictionary<Tool, ToolbarButton> tools = [];
+    private readonly List<SwatchTile> swatchTiles = [];
     private readonly VideoAnnotationSurface surface;
+    private readonly Canvas textOverlay;
     private readonly Canvas sizeChrome = new();
     private readonly AnnotationSizeIndicator sizeIndicator = new();
     private readonly Border viewport;
     private readonly Button play = new() { Content = "Play", Width = 65, Padding = new Thickness(10, 5, 10, 5) };
     private readonly Slider playhead;
+    private readonly Slider thicknessSlider;
     private readonly TextBlock elapsed = new() { MinWidth = 130, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
-    private readonly ListBox marks = new() { MinHeight = 90, MaxHeight = 190, Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
+    private readonly ListBox marks = new() { MinHeight = 80, MaxHeight = 150, Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
     private readonly VideoRangeSlider range, trimRange;
     private readonly TextBox begin, end, trimStart, trimEnd;
     private readonly TextBlock trimLength = new() { MinWidth = 72, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
@@ -34,11 +40,13 @@ internal sealed class VideoEditorWindow : Window
     private readonly TextBlock beginLabel = new(), endLabel = new(), hint = new() { TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel timing;
     private readonly Button delete, entire;
-    private readonly ToolbarButton undo, redo, color;
+    private readonly ToolbarButton undo, redo;
     private readonly Button saveButton;
-    private readonly Button select;
+    private readonly Button? saveGifButton;
+    private readonly Button? copyButton;
     private TextBox? textEntry;
     private PointD textOrigin;
+    private double textMaxWidth;
     private bool updating, saving, closing, closeAfterSave, closeWhenSaveFinishes;
     private long seekVersion;
     private Task? previewTask;
@@ -50,12 +58,20 @@ internal sealed class VideoEditorWindow : Window
     internal Task Completion => completion.Task;
     internal VideoAnnotationSurface Surface => surface;
 
-    internal VideoEditorWindow(VideoFrameSource source, Settings settings, Func<VideoEdit, Task<bool>> save, bool? forceDark = null)
+    internal VideoEditorWindow(
+        VideoFrameSource source,
+        Settings settings,
+        Func<VideoEdit, Task<bool>> save,
+        bool? forceDark = null,
+        Func<VideoEdit, Task<bool>>? saveGif = null,
+        Func<VideoEdit, Task<bool>>? copyVideo = null)
     {
-        this.source = source; this.settings = settings; this.save = save;
+        this.source = source; this.settings = settings; saveMp4 = save;
+        this.saveGif = saveGif; this.copyVideo = copyVideo;
         History = new(source.Duration);
         surface = new VideoAnnotationSurface(History, settings, source.Width, source.Height);
-        Title = "Edit recording"; Width = Math.Min(1040, SystemParameters.WorkArea.Width - 40); Height = Math.Min(710, SystemParameters.WorkArea.Height - 65); MinWidth = 720; MinHeight = 560;
+        textOverlay = new Canvas { Width = source.Width, Height = source.Height, IsHitTestVisible = true };
+        Title = "Edit recording"; Width = Math.Min(1080, SystemParameters.WorkArea.Width - 40); Height = Math.Min(730, SystemParameters.WorkArea.Height - 65); MinWidth = 760; MinHeight = 560;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Appearance.ApplyWindowTheme(this, forceDark);
         var root = new Grid { Margin = new Thickness(16) };
@@ -63,43 +79,87 @@ internal sealed class VideoEditorWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(218) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(228) });
 
         var rail = new StackPanel { Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Top };
-        select = new Button { Content = "↖", ToolTip = "Select an annotation", Width = 30, Height = 30, Margin = new Thickness(0, 0, 0, 4) };
-        AutomationProperties.SetName(select, "Select an annotation"); select.Click += (_, _) => SelectTool(null); rail.Children.Add(select);
         var icons = new StackPanel { Margin = new Thickness(4) };
         foreach (var tool in Enum.GetValues<Tool>())
         {
-            var item = new ToolbarButton(IconForTool(tool), tool == Tool.Step ? "Numbered steps" : tool.ToString(), () => SelectTool(surface.ActiveTool == tool ? null : tool)) { Margin = new Thickness(0, 0, 0, 2), Accent = settings.AnnotationColor };
+            var item = new ToolbarButton(Toolbar.IconForTool(tool), ToolShortcuts.ShortcutHint(tool), () => SelectTool(surface.ActiveTool == tool ? null : tool))
+            {
+                Margin = new Thickness(0, 0, 0, 2),
+                Accent = settings.AnnotationColor
+            };
             tools.Add(tool, item); icons.Children.Add(item);
         }
-        color = new ToolbarButton(null, "Colour", ShowPalette) { Swatch = settings.AnnotationColor, Margin = new Thickness(0, 4, 0, 2) };
-        undo = new ToolbarButton(ProductIcon.Undo, "Undo  Ctrl+Z", Undo);
+        undo = new ToolbarButton(ProductIcon.Undo, "Undo  Ctrl+Z", Undo) { Margin = new Thickness(0, 4, 0, 2) };
         redo = new ToolbarButton(ProductIcon.Redo, "Redo  Ctrl+Y / Ctrl+Shift+Z", Redo);
-        icons.Children.Add(color); icons.Children.Add(undo); icons.Children.Add(redo); rail.Children.Add(new FrostedPanel(icons));
+        icons.Children.Add(undo); icons.Children.Add(redo);
+        var railScroll = new ScrollViewer { Content = new FrostedPanel(icons), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        rail.Children.Add(railScroll);
         root.Children.Add(rail);
 
         surface.AnnotationCreated = AddAnnotation; surface.SelectionRequested = SelectAnnotation;
         surface.TextRequested = BeginText; surface.PauseRequested = Pause;
-        var videoBox = new Viewbox { Stretch = Stretch.Uniform, Child = surface };
+        var canvasStack = new Grid { Width = source.Width, Height = source.Height };
+        canvasStack.Children.Add(surface);
+        canvasStack.Children.Add(textOverlay);
+        var videoBox = new Viewbox { Stretch = Stretch.Uniform, Child = canvasStack };
         var videoContent = new Grid(); videoContent.Children.Add(videoBox); videoContent.Children.Add(sizeChrome);
         viewport = new Border { Background = Brushes.Black, CornerRadius = new CornerRadius(6), Child = videoContent, ClipToBounds = true };
-        surface.SizeChangedByWheel = (change, point) => sizeIndicator.Show(change, surface.TranslatePoint(point, sizeChrome), sizeChrome);
+        surface.SizeChangedByWheel = (change, point) =>
+        {
+            if (!change.IsText && thicknessSlider != null) thicknessSlider.Value = settings.LineWidth;
+            PersistStyle();
+            sizeIndicator.Show(change, surface.TranslatePoint(point, sizeChrome), sizeChrome);
+        };
         surface.PreviewMouseLeftButtonDown += (_, _) => sizeIndicator.Hide();
         surface.MouseMove += (_, e) => sizeIndicator.Move(surface.TranslatePoint(e.GetPosition(surface), sizeChrome), sizeChrome);
         surface.MouseLeave += (_, _) => sizeIndicator.Hide();
         Grid.SetColumn(viewport, 1); root.Children.Add(viewport);
         viewport.SizeChanged += (_, _) => surface.ViewScale = Math.Max(0.05, Math.Min(viewport.ActualWidth / source.Width, viewport.ActualHeight / source.Height));
 
+        // Right inspector: Style (inline color swatches + thickness slider) + Annotations + Timing
         var inspector = new StackPanel { Margin = new Thickness(16, 0, 0, 0) };
+        inspector.Children.Add(new TextBlock { Text = "Style", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
+        for (int row = 0; row < 2; row++)
+        {
+            var swatchRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            for (int col = 0; col < 6; col++)
+            {
+                string hex = OverlayStyle.Swatches[row * 6 + col];
+                var tile = new SwatchTile(hex, () => PickColor(hex))
+                {
+                    Picked = hex == settings.AnnotationColor,
+                    Margin = new Thickness(0, 0, col == 5 ? 0 : 6, 0)
+                };
+                swatchTiles.Add(tile);
+                swatchRow.Children.Add(tile);
+            }
+            inspector.Children.Add(swatchRow);
+        }
+        var thicknessRow = new Grid { Margin = new Thickness(0, 4, 0, 12) };
+        thicknessRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        thicknessRow.ColumnDefinitions.Add(new ColumnDefinition());
+        thicknessRow.Children.Add(new TextBlock { Text = "Size", FontSize = 11, Foreground = (Brush)Resources["SecondaryBrush"], VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        thicknessSlider = new Slider { Minimum = 1, Maximum = 12, Value = settings.LineWidth, TickFrequency = 1, IsSnapToTickEnabled = true, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(thicknessSlider, "Annotation thickness");
+        thicknessSlider.ValueChanged += (_, _) =>
+        {
+            if (updating) return;
+            settings.LineWidth = thicknessSlider.Value;
+            PersistStyle();
+        };
+        Grid.SetColumn(thicknessSlider, 1); thicknessRow.Children.Add(thicknessSlider);
+        inspector.Children.Add(thicknessRow);
+
         inspector.Children.Add(new TextBlock { Text = "Annotations", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
         AutomationProperties.SetName(marks, "Recording annotations");
         marks.SelectionChanged += (_, _) => { if (!updating && marks.SelectedItem is ListBoxItem { Tag: Guid id }) { CommitText(); History.Select(id); UpdateControls(); surface.Refresh(); } };
         inspector.Children.Add(marks);
         hint.Text = "Pause the video and draw with the screenshot tools. Every new annotation starts out visible for the whole clip.";
-        hint.Foreground = (Brush)Resources["SecondaryBrush"]; hint.Margin = new Thickness(0, 12, 0, 12); inspector.Children.Add(hint);
-        timing = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        hint.Foreground = (Brush)Resources["SecondaryBrush"]; hint.Margin = new Thickness(0, 10, 0, 10); inspector.Children.Add(hint);
+        timing = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
         timing.Children.Add(new TextBlock { Text = "Visible during", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
         var labels = new Grid();
         beginLabel.HorizontalAlignment = HorizontalAlignment.Left; endLabel.HorizontalAlignment = HorizontalAlignment.Right;
@@ -136,12 +196,15 @@ internal sealed class VideoEditorWindow : Window
         trimRange.EditBeginning += () => { Pause(); History.BeginTrimEdit(); };
         trimRange.RangeChanged += async (start, finish) =>
         {
-            var previous = History.Trim;
-            if (start == previous.Start.TotalSeconds && finish == previous.End.TotalSeconds) return;
-            // Keep the untouched end's exact ticks instead of its double-seconds roundtrip.
-            History.PreviewTrim(start == previous.Start.TotalSeconds ? previous.Start : TimeSpan.FromTicks((long)Math.Round(start * TimeSpan.TicksPerSecond)), finish == previous.End.TotalSeconds ? previous.End : TimeSpan.FromTicks((long)Math.Round(finish * TimeSpan.TicksPerSecond)));
-            UpdateControls(false);
-            await SeekAsync(History.Trim.Start != previous.Start ? History.Trim.Start : History.Trim.End);
+            try
+            {
+                var previous = History.Trim;
+                if (start == previous.Start.TotalSeconds && finish == previous.End.TotalSeconds) return;
+                History.PreviewTrim(start == previous.Start.TotalSeconds ? previous.Start : TimeSpan.FromTicks((long)Math.Round(start * TimeSpan.TicksPerSecond)), finish == previous.End.TotalSeconds ? previous.End : TimeSpan.FromTicks((long)Math.Round(finish * TimeSpan.TicksPerSecond)));
+                UpdateControls(false);
+                await SeekAsync(History.Trim.Start != previous.Start ? History.Trim.Start : History.Trim.End);
+            }
+            catch (Exception ex) { App.LogError(App.LogDirectory, "Video trim drag", ex); }
         };
         trimRange.EditCompleted += () => { History.CommitTimingEdit(); UpdateControls(); };
         Grid.SetColumn(trimRange, 1); footer.Children.Add(trimRange);
@@ -160,26 +223,56 @@ internal sealed class VideoEditorWindow : Window
         trimFields.Children.Add(new TextBlock { Text = "s ·", VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Resources["SecondaryBrush"], Margin = new Thickness(5, 0, 0, 0) });
         trimFields.Children.Add(trimLength); trimFields.Children.Add(resetTrim);
         Grid.SetColumn(trimFields, 2); Grid.SetColumnSpan(trimFields, 2); footer.Children.Add(trimFields);
+
         Grid.SetRow(play, 1);
         play.Click += (_, _) => { CommitText(); if (clock.IsRunning) Pause(); else Play(); }; footer.Children.Add(play);
         playhead = RangeSlider("Recording playhead"); playhead.Margin = new Thickness(14, 0, 0, 0);
-        playhead.ValueChanged += async (_, _) => { if (!updating) { Pause(); await SeekAsync(TimeSpan.FromSeconds(playhead.Value)); } };
+        playhead.ValueChanged += async (_, _) =>
+        {
+            if (updating) return;
+            try { Pause(); await SeekAsync(TimeSpan.FromSeconds(playhead.Value)); }
+            catch (Exception ex) { App.LogError(App.LogDirectory, "Video playhead seek", ex); }
+        };
         Grid.SetColumn(playhead, 1); Grid.SetRow(playhead, 1); footer.Children.Add(playhead);
         Grid.SetColumn(elapsed, 2); Grid.SetRow(elapsed, 1); footer.Children.Add(elapsed);
-        saveButton = new Button { Content = "Save MP4…", Padding = new Thickness(16, 6, 16, 6), Margin = new Thickness(14, 0, 0, 0) };
-        saveButton.Click += async (_, _) => await SaveAsync();
+
         var outputActions = new StackPanel { Orientation = Orientation.Horizontal };
-        var discard = new Button { Content = "Discard…", Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(12, 0, 0, 0) };
-        discard.Click += (_, _) => Close(); outputActions.Children.Add(discard); outputActions.Children.Add(saveButton);
+        var discard = new Button { Content = "Discard…", Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(10, 0, 0, 0) };
+        discard.Click += (_, _) => Close();
+        outputActions.Children.Add(discard);
+
+        if (copyVideo != null)
+        {
+            copyButton = new Button { Content = "Copy", ToolTip = "Copy video to clipboard  Ctrl+C", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(8, 0, 0, 0) };
+            copyButton.Click += async (_, _) => await RunExportSafeAsync(copyVideo, closeOnSuccess: false, "Copy recording");
+            outputActions.Children.Add(copyButton);
+        }
+        if (saveGif != null)
+        {
+            saveGifButton = new Button { Content = "Save GIF…", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(8, 0, 0, 0) };
+            saveGifButton.Click += async (_, _) => await RunExportSafeAsync(saveGif, closeOnSuccess: false, "Save GIF");
+            outputActions.Children.Add(saveGifButton);
+        }
+
+        saveButton = new Button { Content = "Save MP4…", Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(8, 0, 0, 0) };
+        saveButton.Click += async (_, _) => await RunExportSafeAsync(saveMp4, closeOnSuccess: true, "Save recording");
+        outputActions.Children.Add(saveButton);
+
         Grid.SetColumn(outputActions, 3); Grid.SetRow(outputActions, 1); footer.Children.Add(outputActions);
         Grid.SetRow(footer, 1); Grid.SetColumnSpan(footer, 3); root.Children.Add(footer); Content = root;
+
         playback.Tick += async (_, _) =>
         {
             if (closing || saving || !clock.IsRunning) return;
-            var next = playbackStart + clock.Elapsed;
-            if (next >= History.Trim.End) { Pause(); await SeekAsync(History.Trim.End); }
-            else if (previewTask?.IsCompleted != false) await SeekAsync(next);
+            try
+            {
+                var next = playbackStart + clock.Elapsed;
+                if (next >= History.Trim.End) { Pause(); await SeekAsync(History.Trim.End); }
+                else if (previewTask?.IsCompleted != false) await SeekAsync(next);
+            }
+            catch (Exception ex) { Pause(); App.LogError(App.LogDirectory, "Video playback tick", ex); }
         };
+
         PreviewKeyDown += HandleKey;
         Closing += (_, e) =>
         {
@@ -191,12 +284,15 @@ internal sealed class VideoEditorWindow : Window
         {
             try { if (previewTask != null) await previewTask; }
             catch (OperationCanceledException) { }
+            catch (Exception ex) { App.LogError(App.LogDirectory, "Video editor close", ex); }
             finally { await Task.Run(source.Dispose); lifetime.Dispose(); completion.TrySetResult(); }
         };
+        SelectTool(Tool.Select);
         UpdateControls();
     }
 
     internal Task InitializeAsync() => SeekAsync(TimeSpan.Zero);
+
     internal async Task SeekAsync(TimeSpan position)
     {
         if (closing) return;
@@ -205,6 +301,7 @@ internal sealed class VideoEditorWindow : Window
         if (previewTask?.IsCompleted != false) previewTask = DecodeLatestAsync();
         await previewTask;
     }
+
     private async Task DecodeLatestAsync()
     {
         while (!closing)
@@ -212,15 +309,11 @@ internal sealed class VideoEditorWindow : Window
             long request = seekVersion; var target = Position; var trim = History.Trim;
             try
             {
-                // Decode only the preview pixels that can be displayed. Marks
-                // keep source coordinates, and export always uses source size.
                 int previewWidth = Math.Min(1280, Math.Max(1, (int)Math.Ceiling(source.Width * surface.ViewScale * VisualTreeHelper.GetDpi(surface).DpiScaleX)));
-                // Trim end is exclusive, so the end position shows the last kept frame.
                 var frame = target == trim.End ? target - TimeSpan.FromTicks(1) : target;
                 var image = await source.GetFrameAsync(frame, lifetime.Token, previewWidth, trim.End);
                 if (closing) return;
                 if (request != seekVersion) continue;
-                // Undo/Redo can narrow the trim while this frame decodes.
                 if (History.Trim.Clamp(target) != target || frame >= History.Trim.End) { Position = History.Trim.Clamp(target); seekVersion++; UpdatePlayhead(); continue; }
                 surface.Position = target; surface.SetFrame(image); PreviewSourcePosition = frame; return;
             }
@@ -232,14 +325,16 @@ internal sealed class VideoEditorWindow : Window
             }
         }
     }
+
     internal void AddAnnotation(Annotation annotation)
     {
         CommitText(); History.Add(annotation); UpdateControls(); surface.Refresh();
     }
-    internal void SelectAnnotation(Guid? id) { CommitText(); History.Select(id); SelectTool(null); UpdateControls(); surface.Refresh(); }
+    internal void SelectAnnotation(Guid? id) { CommitText(); History.Select(id); SelectTool(Tool.Select); UpdateControls(); surface.Refresh(); }
     internal void SetSelectedTiming(TimeSpan start, TimeSpan finish) { History.SetTiming(start, finish); UpdateControls(); surface.Refresh(); }
     internal void Undo() { CommitText(); var trim = History.Trim; History.Undo(); UpdateControls(); surface.Refresh(); if (History.Trim != trim) { Pause(); _ = SeekAsync(Position); } }
     internal void Redo() { CommitText(); var trim = History.Trim; History.Redo(); UpdateControls(); surface.Refresh(); if (History.Trim != trim) { Pause(); _ = SeekAsync(Position); } }
+
     private void ChangeTrim(bool startChanged)
     {
         var field = startChanged ? trimStart : trimEnd; var trim = History.Trim;
@@ -248,7 +343,9 @@ internal sealed class VideoEditorWindow : Window
         Pause(); if (startChanged) History.SetTrimStart(seconds); else History.SetTrimEnd(seconds);
         UpdateControls(); _ = SeekAsync(startChanged ? History.Trim.Start : History.Trim.End);
     }
+
     private void DeleteSelected() { CommitText(); History.DeleteSelected(); UpdateControls(); surface.Refresh(); }
+
     private void ChangeTiming(bool startChanged)
     {
         if (updating || History.Selected is not { } item || (startChanged ? begin : end).Text == Seconds(startChanged ? item.Begin : item.End)) return;
@@ -258,76 +355,131 @@ internal sealed class VideoEditorWindow : Window
         var finish = startChanged ? item.End : TimeSpan.FromSeconds(Math.Clamp(seconds, item.Begin.TotalSeconds + minimum, source.Duration.TotalSeconds));
         History.SetTiming(start, finish); UpdateControls(); surface.Refresh();
     }
+
     private void SelectTool(Tool? tool)
     {
         surface.ResetSizeScroll(); sizeIndicator.Hide();
-        CommitText(); Pause(); surface.CancelGesture(); surface.ActiveTool = tool;
-        surface.Cursor = tool == null ? Cursors.Arrow : tool == Tool.Text ? Cursors.IBeam : Cursors.Cross;
+        CommitText(); Pause(); surface.CancelGesture();
+        surface.ActiveTool = tool;
+        surface.Cursor = tool is null or Tool.Select ? Cursors.Arrow : tool == Tool.Text ? Cursors.IBeam : Cursors.Cross;
         foreach (var pair in tools) { pair.Value.Selected = pair.Key == tool; pair.Value.InvalidateVisual(); }
-        color.IsEnabled = tool is not (Tool.Blur or Tool.Pixelate); select.FontWeight = tool == null ? FontWeights.Bold : FontWeights.Normal;
     }
-    private void ShowPalette()
+
+    private void PickColor(string hex)
     {
-        var menu = new ContextMenu();
-        foreach (string hex in OverlayStyle.Swatches)
+        settings.AnnotationColor = hex;
+        foreach (var button in tools.Values) { button.Accent = hex; button.InvalidateVisual(); }
+        foreach (var tile in swatchTiles) { tile.Picked = tile.Hex == hex; tile.InvalidateVisual(); }
+        if (textEntry != null)
         {
-            var item = new MenuItem { Header = hex, Icon = new Border { Width = 14, Height = 14, Background = AnnotationRenderer.Brush(hex), CornerRadius = new CornerRadius(3) } };
-            item.Click += (_, _) => { settings.AnnotationColor = hex; color.Swatch = hex; color.InvalidateVisual(); foreach (var button in tools.Values) { button.Accent = hex; button.InvalidateVisual(); } };
-            menu.Items.Add(item);
+            var brush = AnnotationRenderer.Brush(hex);
+            textEntry.Foreground = brush;
+            textEntry.CaretBrush = brush;
         }
-        menu.PlacementTarget = color; menu.IsOpen = true;
+        PersistStyle();
     }
+
+    private void PersistStyle()
+    {
+        try { settings.Save(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { App.LogError(App.LogDirectory, "Saving video editor style", ex); }
+    }
+
+    // Inline text entry directly over the video canvas (no modal dialog).
     private void BeginText(PointD point)
     {
-        CommitText(); textOrigin = point;
-        var entry = new TextBox { MinWidth = 160, MinHeight = 60, MaxWidth = 400, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Padding = new Thickness(8) };
-        textEntry = entry;
-        var column = new StackPanel { Margin = new Thickness(12) }; column.Children.Add(entry);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
-        var cancel = new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0) };
-        var add = new Button { Content = "Add text", Padding = new Thickness(10, 4, 10, 4) };
-        actions.Children.Add(cancel); actions.Children.Add(add); column.Children.Add(actions);
-        var popup = new Window { Title = "Add text", Owner = this, Content = column, Width = 340, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize };
-        Appearance.ApplyWindowTheme(popup); add.Click += (_, _) => popup.DialogResult = true;
-        entry.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { popup.DialogResult = false; e.Handled = true; } else if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) != 0) { popup.DialogResult = true; e.Handled = true; } };
-        popup.Loaded += (_, _) => entry.Focus();
-        if (popup.ShowDialog() != true) entry.Text = "";
         CommitText();
+        double scale = Math.Max(0.05, surface.ViewScale);
+        double fontSize = settings.FontSize / scale;
+        textOrigin = new(point.X + 4 / scale, point.Y + 3 / scale);
+        textMaxWidth = Math.Max(80 / scale, source.Width - textOrigin.X - 4 / scale);
+        var brush = AnnotationRenderer.Brush(settings.AnnotationColor);
+        textEntry = new InlineVideoTextBox
+        {
+            MinWidth = 80 / scale,
+            MaxWidth = textMaxWidth + 8 / scale,
+            MinHeight = fontSize * 1.5,
+            FontFamily = new FontFamily("Segoe UI"),
+            FontWeight = FontWeights.SemiBold,
+            FontSize = fontSize,
+            Foreground = brush,
+            CaretBrush = brush,
+            Background = AnnotationRenderer.Brush("#000000", 0.35),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(4 / scale, 3 / scale, 4 / scale, 3 / scale),
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap
+        };
+        textEntry.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) { CancelText(); e.Handled = true; }
+            else if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) != 0) { CommitText(); e.Handled = true; }
+        };
+        Canvas.SetLeft(textEntry, point.X);
+        Canvas.SetTop(textEntry, point.Y);
+        textOverlay.Children.Add(textEntry);
+        textEntry.Focus();
     }
+
+    private void CancelText()
+    {
+        if (textEntry is not { } entry) return;
+        textOverlay.Children.Remove(entry);
+        textEntry = null;
+        surface.Focus();
+    }
+
     private void CommitText()
     {
         if (textEntry is not { } entry) return;
+        string text = entry.Text;
+        double fontSize = entry.FontSize;
+        textOverlay.Children.Remove(entry);
         textEntry = null;
-        if (string.IsNullOrWhiteSpace(entry.Text)) return;
+        if (string.IsNullOrWhiteSpace(text)) return;
         double scale = Math.Max(0.05, surface.ViewScale);
-        History.Add(new(Tool.Text, [textOrigin], settings.AnnotationColor, settings.LineWidth / scale, settings.FontSize / scale, entry.Text));
+        History.Add(new(Tool.Text, [textOrigin], settings.AnnotationColor, settings.LineWidth / scale, fontSize, text, MaxWidth: textMaxWidth));
         UpdateControls(); surface.Refresh();
     }
+
     internal void Play()
     {
         if (saving || closing) return;
         if (Position < History.Trim.Start || Position >= History.Trim.End) { Position = History.Trim.Start; seekVersion++; }
         playbackStart = Position; clock.Restart(); playback.Start(); play.Content = "Pause";
     }
+
     internal void Pause() { clock.Stop(); playback.Stop(); play.Content = "Play"; }
+
     internal async Task PrepareExportAsync()
     {
         Pause();
         if (previewTask != null) await previewTask;
         await source.SuspendPreviewAsync(lifetime.Token);
     }
-    private async Task SaveAsync()
+
+    private async Task RunExportSafeAsync(Func<VideoEdit, Task<bool>> exporter, bool closeOnSuccess, string errorTitle)
     {
         if (saving || closing) return;
-        // Save can run without the edited time field losing focus first.
         ChangeTrim(true); ChangeTrim(false); ChangeTiming(true); ChangeTiming(false);
-        Pause(); CommitText(); surface.CancelGesture(); History.CommitTimingEdit(); saving = true; IsEnabled = false;
+        Pause(); CommitText(); surface.CancelGesture(); History.CommitTimingEdit();
+        saving = true; IsEnabled = false;
         bool completed = false;
-        try { await PrepareExportAsync(); completed = await save(new VideoEdit(History.ExportSnapshot(), History.Trim)); }
-        catch (Exception error) { MessageBox.Show(this, "The recording could not be saved.\n\n" + error.Message, "Save recording", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        try
+        {
+            await PrepareExportAsync();
+            completed = await exporter(new VideoEdit(History.ExportSnapshot(), History.Trim));
+        }
+        catch (Exception error)
+        {
+            App.LogError(App.LogDirectory, errorTitle, error);
+            if (!closing) MessageBox.Show(this, "The recording could not be exported.\n\n" + error.Message, errorTitle, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
         finally { saving = false; IsEnabled = true; }
-        if (completed || closeWhenSaveFinishes) { closeAfterSave = true; Close(); } else { Activate(); Focus(); }
+        if ((completed && closeOnSuccess) || closeWhenSaveFinishes) { closeAfterSave = true; Close(); }
+        else if (!closing) { Activate(); Focus(); }
     }
+
     private void UpdateControls(bool rebuildList = true)
     {
         updating = true;
@@ -362,48 +514,89 @@ internal sealed class VideoEditorWindow : Window
             resetTrim.IsEnabled = trim != VideoTrim.Whole(source.Duration);
             undo.IsEnabled = History.CanUndo; redo.IsEnabled = History.CanRedo;
             delete.IsEnabled = entire.IsEnabled = selected != null;
+            thicknessSlider.Value = settings.LineWidth;
         }
         finally { updating = false; }
         UpdatePlayhead();
     }
+
     private void UpdatePlayhead()
     {
         bool previous = updating; updating = true;
         playhead.Value = Position.TotalSeconds; elapsed.Text = $"{Time(Position)} / {Time(source.Duration)}"; updating = previous;
     }
+
     private static TextBox TimeField(string label)
     {
         var field = new TextBox { Padding = new Thickness(6, 4, 6, 4), MinWidth = 60 };
         AutomationProperties.SetName(field, label); return field;
     }
+
     private Slider RangeSlider(string label)
     {
         var slider = new Slider { Minimum = 0, Maximum = source.Duration.TotalSeconds, SmallChange = 1.0 / 30, LargeChange = 1, TickFrequency = 1.0 / 30, IsSnapToTickEnabled = true, IsMoveToPointEnabled = true, Margin = new Thickness(0, 2, 0, 10) };
         AutomationProperties.SetName(slider, label); return slider;
     }
+
     private void HandleKey(object sender, KeyEventArgs e)
     {
         if (saving) return;
         var modifiers = Keyboard.Modifiers;
-        if ((modifiers & ModifierKeys.Control) != 0 && e.Key == Key.S) { _ = SaveAsync(); e.Handled = true; }
-        else if (textEntry != null || e.OriginalSource is TextBox) return;
+        if ((modifiers & ModifierKeys.Control) != 0 && e.Key == Key.S) { _ = RunExportSafeAsync(saveMp4, closeOnSuccess: true, "Save recording"); e.Handled = true; return; }
+        if (textEntry != null || e.OriginalSource is TextBox) return;
+        if ((modifiers & ModifierKeys.Control) != 0 && e.Key == Key.C && copyVideo != null) { _ = RunExportSafeAsync(copyVideo, closeOnSuccess: false, "Copy recording"); e.Handled = true; }
         else if ((modifiers & ModifierKeys.Control) != 0 && e.Key == Key.Z) { if ((modifiers & ModifierKeys.Shift) != 0) Redo(); else Undo(); e.Handled = true; }
         else if ((modifiers & ModifierKeys.Control) != 0 && e.Key == Key.Y) { Redo(); e.Handled = true; }
         else if (e.Key == Key.Delete || e.Key == Key.Back) { DeleteSelected(); e.Handled = true; }
         else if (e.Key == Key.Space && e.OriginalSource is not Slider and not Button) { if (clock.IsRunning) Pause(); else Play(); e.Handled = true; }
         else if (e.Key == Key.Escape) { Close(); e.Handled = true; }
+        else if (modifiers == ModifierKeys.None && TryKeyToChar(e.Key, out char keyChar) && ToolShortcuts.FromKeyChar(keyChar) is { } tool)
+        {
+            SelectTool(surface.ActiveTool == tool ? Tool.Select : tool);
+            e.Handled = true;
+        }
     }
+
+    private static bool TryKeyToChar(Key key, out char ch)
+    {
+        if (key is >= Key.A and <= Key.Z) { ch = (char)('A' + (key - Key.A)); return true; }
+        if (key is >= Key.D0 and <= Key.D9) { ch = (char)('0' + (key - Key.D0)); return true; }
+        ch = '\0';
+        return false;
+    }
+
     internal void CloseFixture() { closeAfterSave = true; Close(); }
     internal void CloseForShutdown() { closeAfterSave = true; if (saving) closeWhenSaveFinishes = true; else Close(); }
     private static string Seconds(TimeSpan time) => time.TotalSeconds.ToString("0.00", CultureInfo.CurrentCulture);
     private static bool TrySeconds(string text, out double seconds)
         => (double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out seconds) || double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out seconds)) && double.IsFinite(seconds);
     private static string Time(TimeSpan time) => $"{(int)time.TotalMinutes:00}:{time.Seconds:00}.{time.Milliseconds / 100}";
-    private static ProductIcon IconForTool(Tool tool) => tool switch
+
+    private sealed class SwatchTile : Button
     {
-        Tool.Pen => ProductIcon.Pen, Tool.Line => ProductIcon.Line, Tool.Arrow => ProductIcon.Arrow,
-        Tool.Rectangle => ProductIcon.Rectangle, Tool.Marker => ProductIcon.Marker, Tool.Text => ProductIcon.Text,
-        Tool.Blur => ProductIcon.Blur, Tool.Pixelate => ProductIcon.Pixelate, Tool.Step => ProductIcon.Step,
-        _ => throw new ArgumentOutOfRangeException(nameof(tool))
-    };
+        public string Hex { get; }
+        public bool Picked { get; set; }
+        public SwatchTile(string hex, Action click)
+        {
+            Hex = hex; Width = Height = 22; ToolTip = hex; OverridesDefaultStyle = true; FocusVisualStyle = null;
+            AutomationProperties.SetName(this, hex); Click += (_, _) => click();
+            IsKeyboardFocusWithinChanged += (_, _) => InvalidateVisual();
+        }
+        protected override void OnRender(DrawingContext dc)
+        {
+            dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 22, 22));
+            dc.DrawEllipse(AnnotationRenderer.Brush(Hex), new Pen(AnnotationRenderer.Brush("#FFFFFF", 0.35), 1), new(11, 11), 8, 8);
+            if (Picked || IsKeyboardFocused) dc.DrawEllipse(null, new Pen(Brushes.White, 1.5), new(11, 11), 10, 10);
+        }
+    }
+
+    private sealed class InlineVideoTextBox : TextBox
+    {
+        protected override void OnRender(DrawingContext dc)
+        {
+            base.OnRender(dc);
+            var pen = new Pen(AnnotationRenderer.Brush("#FFFFFF", 0.8), Math.Max(1, FontSize / 16)) { DashStyle = new DashStyle([3.0, 3.0], 0) };
+            dc.DrawRectangle(null, pen, new Rect(0.5, 0.5, Math.Max(0, ActualWidth - 1), Math.Max(0, ActualHeight - 1)));
+        }
+    }
 }

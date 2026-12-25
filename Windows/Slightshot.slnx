@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="Slightshot.Core/Slightshot.Core.csproj" />
+  <Project Path="Slightshot/Slightshot.csproj" />
+  <Project Path="Slightshot.Core.Tests/Slightshot.Core.Tests.csproj" />
+  <Project Path="Slightshot.SmokeTests/Slightshot.SmokeTests.csproj" />
+</Solution>
