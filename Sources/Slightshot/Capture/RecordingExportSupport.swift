@@ -95,6 +95,10 @@ nonisolated final class ExportCancellation: @unchecked Sendable {
         self.writer = writer
     }
 
+    var isCancelled: Bool {
+        lock.withLock { phase == .cancelled }
+    }
+
     func cancel() {
         lock.withLock {
             guard phase != .finishing, phase != .cancelled else { return }

@@ -1,23 +1,35 @@
 import CoreGraphics
 import CoreML
+import Dispatch
 import Vision
 
 /// On-device text recognition using Apple Vision with zero network or external dependencies.
 nonisolated enum OCRService {
-    @concurrent static func recognizeText(in image: CGImage) async throws -> String {
+    /// Runs synchronous Vision inference on a GCD worker thread so it never
+    /// blocks Swift Concurrency's cooperative thread pool.
+    static func recognizeText(in image: CGImage) async throws -> String {
         try Task.checkCancellation()
-        let hasNeuralEngine = Self.supportsNeuralEngine()
-        if hasNeuralEngine {
-            do {
-                return try performRecognition(in: image, level: .accurate, forceCPU: false)
-            } catch {
-                try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let result = try runOnWorkerThread(image: image)
+                    continuation.resume(returning: result)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private static func runOnWorkerThread(image: CGImage) throws -> String {
+        if supportsNeuralEngine() {
+            if let text = try? performRecognition(in: image, level: .accurate, forceCPU: false) {
+                return text
             }
         }
         do {
             return try performRecognition(in: image, level: .accurate, forceCPU: true)
         } catch {
-            try Task.checkCancellation()
             return try performRecognition(in: image, level: .fast, forceCPU: true)
         }
     }

@@ -27,7 +27,7 @@ nonisolated enum RecordingExport {
         let onProgress: (@Sendable (Double) -> Void)?
     }
 
-    private struct MediaPump {
+    private struct MediaPump: @unchecked Sendable {
         let videoOutput: AVAssetReaderVideoCompositionOutput
         let videoInput: AVAssetWriterInput
         let adaptor: AVAssetWriterInputPixelBufferAdaptor?
@@ -255,13 +255,28 @@ nonisolated enum RecordingExport {
         return (output, input)
     }
 
+    /// Runs blocking AVAssetReader / AVAssetWriter frame pumping on a GCD worker
+    /// thread so concurrent exports never starve Swift's cooperative thread pool.
     private static func pumpMedia(_ pump: MediaPump) async throws -> Int {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let count = try pumpMediaSync(pump)
+                    continuation.resume(returning: count)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private static func pumpMediaSync(_ pump: MediaPump) throws -> Int {
         var frameCount = 0
         var audioFinished = pump.audioOutput == nil
         var lastReportedProgress = -1.0
 
         while let sample = pump.videoOutput.copyNextSampleBuffer() {
-            try Task.checkCancellation()
+            if pump.cancellation.isCancelled { throw CancellationError() }
             let pts = CMSampleBufferGetPresentationTimeStamp(sample)
 
             if let adaptor = pump.adaptor, let processor = pump.processor {
@@ -270,14 +285,14 @@ nonisolated enum RecordingExport {
                     throw RecordingError.failed("The video encoder buffer pool is unavailable.")
                 }
                 let outputBuffer = try processor.render(imageBuffer, at: pts.seconds, pool: pool)
-                try await appendWhenReady {
+                try appendWhenReadySync(cancellation: pump.cancellation) {
                     try pump.cancellation.append(
                         isReady: { pump.videoInput.isReadyForMoreMediaData },
                         perform: { adaptor.append(outputBuffer, withPresentationTime: pts) }
                     )
                 }
             } else {
-                try await appendWhenReady {
+                try appendWhenReadySync(cancellation: pump.cancellation) {
                     try pump.cancellation.append(
                         isReady: { pump.videoInput.isReadyForMoreMediaData },
                         perform: { pump.videoInput.append(sample) }
@@ -310,8 +325,8 @@ nonisolated enum RecordingExport {
 
         if !audioFinished, let aOut = pump.audioOutput, let aIn = pump.audioInput {
             while let audioSample = aOut.copyNextSampleBuffer() {
-                try Task.checkCancellation()
-                try await appendWhenReady {
+                if pump.cancellation.isCancelled { throw CancellationError() }
+                try appendWhenReadySync(cancellation: pump.cancellation) {
                     try pump.cancellation.append(
                         isReady: { aIn.isReadyForMoreMediaData },
                         perform: { aIn.append(audioSample) }
@@ -320,6 +335,16 @@ nonisolated enum RecordingExport {
             }
         }
         return frameCount
+    }
+
+    private static func appendWhenReadySync(
+        cancellation: ExportCancellation, _ append: () throws -> Bool
+    ) throws {
+        while true {
+            if cancellation.isCancelled { throw CancellationError() }
+            if try append() { return }
+            Thread.sleep(forTimeInterval: 0.001)
+        }
     }
 
     private struct KeptMedia: @unchecked Sendable {
