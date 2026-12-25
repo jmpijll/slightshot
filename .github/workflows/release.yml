@@ -178,14 +178,14 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          SPARKLE_VERSION=2.10.0
+          SPARKLE_VERSION=2.11.0
           PACKAGE_SPARKLE="$(sed -nE 's/.*Sparkle", exact: "([^"]+)".*/\1/p' Package.swift)"
           if [[ "$PACKAGE_SPARKLE" != "$SPARKLE_VERSION" ]]; then
             echo "::error::SPARKLE_VERSION ($SPARKLE_VERSION) does not match Package.swift ($PACKAGE_SPARKLE)."
             exit 1
           fi
-          # GitHub's published digest for the official Sparkle-2.10.0.tar.xz asset.
-          SPARKLE_SHA256=c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c
+          # GitHub's published digest for the official Sparkle-2.11.0.tar.xz asset.
+          SPARKLE_SHA256=34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e
           SPARKLE_ARCHIVE="$RUNNER_TEMP/sparkle.tar.xz"
           SPARKLE_DIR="$RUNNER_TEMP/sparkle"
           SPARKLE_KEY="$RUNNER_TEMP/sparkle_key"
