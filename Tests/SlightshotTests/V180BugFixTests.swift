@@ -58,14 +58,16 @@ struct V180BugFixTests {
         #expect(throws: StreamFailure.self) { try results.first?.get() }
     }
 
-    @Test func folderLockReleaseIsThreadSafe() throws {
+    @Test func folderLockReleaseIsThreadSafe() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let lock = try FolderLock(directory: dir)
-        DispatchQueue.concurrentPerform(iterations: 32) { _ in
-            lock.release()
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<32 {
+                group.addTask { lock.release() }
+            }
         }
         // Re-acquiring proves the descriptor was released cleanly once.
         let reacquired = try FolderLock(directory: dir)
