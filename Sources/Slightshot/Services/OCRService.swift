@@ -6,16 +6,29 @@ import Vision
 nonisolated enum OCRService {
     @concurrent static func recognizeText(in image: CGImage) async throws -> String {
         try Task.checkCancellation()
-        do {
-            return try performRecognition(in: image, level: .accurate, forceCPU: false)
-        } catch {
-            try Task.checkCancellation()
+        let hasNeuralEngine = Self.supportsNeuralEngine()
+        if hasNeuralEngine {
             do {
-                return try performRecognition(in: image, level: .accurate, forceCPU: true)
+                return try performRecognition(in: image, level: .accurate, forceCPU: false)
             } catch {
                 try Task.checkCancellation()
-                return try performRecognition(in: image, level: .fast, forceCPU: true)
             }
+        }
+        do {
+            return try performRecognition(in: image, level: .accurate, forceCPU: true)
+        } catch {
+            try Task.checkCancellation()
+            return try performRecognition(in: image, level: .fast, forceCPU: true)
+        }
+    }
+
+    private static func supportsNeuralEngine() -> Bool {
+        let probe = VNRecognizeTextRequest()
+        guard let stages = try? probe.supportedComputeStageDevices,
+              let devices = stages[.main] else { return false }
+        return devices.contains {
+            if case .neuralEngine = $0 { return true }
+            return false
         }
     }
 
