@@ -95,7 +95,7 @@ internal static class RedoSmokeTest
             Invoke(window, "SelectDisplay");
             Require(surface.Annotations.Count == 5 && !surface.Annotations.CanRedo, "full-display selection retains marks and invalidates redo");
             Click(window, UndoTooltip);
-            Invoke(window, "StartSelection", new PointD(700, 460));
+            Invoke(window, "BeginNewSelection", new PointD(700, 460), new PointD(700, 460));
             Require(surface.Annotations.Count == 0 && !surface.Annotations.CanRedo && !surface.Annotations.CanUndo, "starting a new selection clears undo and redo");
             Require(Annotation.NextStepNumber(surface.Annotations) == 1, "a fresh selection starts at step one");
             checks.Add($"{scale:0.##}× redo: native toolbar, Ctrl+Z/Y/Shift+Z handler, original text/vector/effect/step objects and pixels, repeated cycles, native draft text editing, new-edit and selection invalidation passed");
