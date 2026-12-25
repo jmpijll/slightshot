@@ -54,16 +54,27 @@ internal static class RecordingExport
         try
         {
             cancellation.ThrowIfCancellationRequested();
+            var input = await StorageFile.GetFileFromPathAsync(source).AsTask(cancellation);
             // Fast path: source.mp4 is already encoded at RecordingQuality.High.
-            // Copy directly without a redundant full H.264 re-encode!
+            // Copy directly when dimensions and frame rate match without a redundant re-encode.
             var targetSize = quality.Dimensions(width, height);
+            bool canDirectCopy = false;
             if (quality == RecordingQuality.High && targetSize.Width == width && targetSize.Height == height)
+            {
+                var sourceProfile = await MediaEncodingProfile.CreateFromFileAsync(input).AsTask(cancellation);
+                double sourceRate = sourceProfile.Video.FrameRate.Denominator > 0
+                    ? (double)sourceProfile.Video.FrameRate.Numerator / sourceProfile.Video.FrameRate.Denominator
+                    : 0;
+                canDirectCopy = sourceProfile.Video.Width == targetSize.Width
+                    && sourceProfile.Video.Height == targetSize.Height
+                    && Math.Abs(sourceRate - quality.FramesPerSecond()) < 0.1;
+            }
+            if (canDirectCopy)
             {
                 await CopyFileWithProgressAsync(source, staging, cancellation, progress).ConfigureAwait(false);
             }
             else
             {
-                var input = await StorageFile.GetFileFromPathAsync(source).AsTask(cancellation);
                 var folder = await StorageFolder.GetFolderFromPathAsync(destDirectory).AsTask(cancellation);
                 var output = await folder.CreateFileAsync(Path.GetFileName(staging), CreationCollisionOption.FailIfExists).AsTask(cancellation);
                 using (var inputStream = await input.OpenReadAsync().AsTask(cancellation))
