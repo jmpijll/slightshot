@@ -78,7 +78,7 @@ internal static class VideoEditorSmokeTest
             editor.Surface.CurrentFrame.CopyPixels(new Int32Rect(5, height - 5, 1, 1), bottom, 4, 0);
             Require(bottom[0] - top[0] > 30, "native BGRA source keeps the moving stripe at the top (positive media stride)");
             foreach (var tool in Enum.GetValues<Tool>())
-                Require(Buttons(editor).Any(button => Equals(button.ToolTip, tool == Tool.Step ? "Numbered steps" : tool.ToString())), "screenshot tool available: " + tool);
+                Require(Buttons(editor).Any(button => Equals(button.ToolTip, ToolShortcuts.ShortcutHint(tool))), "screenshot tool available: " + tool);
             var from = Descendants((DependencyObject)editor.Content).OfType<TextBox>().Single(field => AutomationProperties.GetName(field) == "Annotation start time in seconds");
             var until = Descendants((DependencyObject)editor.Content).OfType<TextBox>().Single(field => AutomationProperties.GetName(field) == "Annotation end time in seconds");
             var range = Descendants((DependencyObject)editor.Content).OfType<VideoRangeSlider>().Single(slider => AutomationProperties.GetName(slider) == "Annotation range");
@@ -839,7 +839,10 @@ internal static class VideoEditorSmokeTest
     }
     private static IEnumerable<Button> Buttons(Window window) => Descendants((DependencyObject)window.Content).OfType<Button>();
     private static IEnumerable<Slider> Sliders(Window window) => Descendants((DependencyObject)window.Content).OfType<Slider>();
-    internal static void ClickTooltip(Window window, string tooltip) => Buttons(window).Single(button => Equals(button.ToolTip, tooltip)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    internal static void ClickTooltip(Window window, string tooltip)
+        => Buttons(window).Single(button => Equals(button.ToolTip, tooltip)
+            || (button.ToolTip is string tip && tip.StartsWith(tooltip + "  ", StringComparison.Ordinal)))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private static void ClickContent(Window window, string content) => Buttons(window).Single(button => Equals(button.Content, content)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     internal static async Task DragAsync(FrameworkElement surface, Point start, Point end)
     {

@@ -10,7 +10,7 @@ internal static class StepSmokeTest
 {
     internal static void Run(string directory, List<string> checks)
     {
-        Require(Enum.GetValues<Tool>().Length == 9, "nine annotation tools remain available");
+        Require(Enum.GetValues<Tool>().Length == 12, "twelve annotation tools remain available");
         foreach (double scale in new[] { 1.0, 1.25, 1.5, 2.0 })
         {
             int width = (int)(120 * scale), height = (int)(100 * scale);

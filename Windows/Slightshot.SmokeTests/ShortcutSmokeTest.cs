@@ -157,7 +157,8 @@ internal static class ShortcutSmokeTest
 
             await FocusAsync(window, copy); await ChordAsync(Control, LeftWin, F13);
             Require(settings.CopyFullScreenHotKey == new HotKey(F13, 13) && copy.Text == "Shift+Alt+Win+F13"
-                && Equals(copy.ToolTip, "This shortcut is already assigned to another capture action."), "duplicate Windows shortcut is rejected without replacing the field");
+                && copy.ToolTip is string duplicateTip && duplicateTip.Contains("is already assigned to another capture action.", StringComparison.Ordinal),
+                "duplicate Windows shortcut is rejected without replacing the field");
             await ChordAsync(0x1b);
             Require(settings.CopyFullScreenHotKey.IsEmpty && copy.Text == "None" && copy.ToolTip == null && window.IsVisible, "Escape clears the focused shortcut and keeps Settings open");
             await ChordAsync(Shift, Alt, RightWin, F13);
