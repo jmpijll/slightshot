@@ -3,6 +3,15 @@
     <channel>
         <title>Slightshot</title>
         <item>
+            <title>1.8.0</title>
+            <pubDate>Fri, 25 Dec 2026 03:39:51 +0000</pubDate>
+            <sparkle:version>369</sparkle:version>
+            <sparkle:shortVersionString>1.8.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/jmpijll/slightshot/releases/download/v1.8.0/Slightshot-1.8.0.dmg" length="2383124" type="application/octet-stream" sparkle:edSignature="COKj/DrIXe4BxBeIPXHH/OiqAPgQtACFNDdoPJtnB7F59hCcyDJeTdx1BskVSF83yDu93RY+f51+xQxcVT9hCw=="/>
+        </item>
+        <item>
             <title>1.7.1</title>
             <pubDate>Tue, 22 Dec 2026 11:06:18 +0000</pubDate>
             <sparkle:version>361</sparkle:version>
