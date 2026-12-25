@@ -10,7 +10,7 @@ let package = Package(
         .executable(name: "Slightshot", targets: ["Slightshot"])
     ],
     dependencies: [
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.0")
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0")
     ],
     targets: [
         .executableTarget(
