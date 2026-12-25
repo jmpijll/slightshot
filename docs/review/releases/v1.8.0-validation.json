@@ -1,0 +1,54 @@
+{
+  "version": "1.8.0",
+  "build": "369",
+  "tag": "v1.8.0",
+  "source_commit": "f8f185857a3ae5672c07140dd2ae0c590df6fb9a",
+  "feed_commit": "ba8d7847a344ef83ecbd60b90f13d4049cb4e550",
+  "release_url": "https://github.com/jmpijll/slightshot/releases/tag/v1.8.0",
+  "release_run": "https://github.com/jmpijll/slightshot/actions/runs/51717557841",
+  "macos": {
+    "minimum_os": "15.0",
+    "codesign": "passed",
+    "stapler": "passed",
+    "gatekeeper": "accepted (Notarized Developer ID)",
+    "sparkle_ed25519": "verified"
+  },
+  "homebrew": {
+    "version": "1.8.0",
+    "depends_on_macos": ":sequoia",
+    "style": "passed",
+    "fetch_matches_public_dmg": true
+  },
+  "assets": [
+    {
+      "asset": "Slightshot-1.8.0.dmg",
+      "size": 2383124,
+      "downloaded_sha256": "3d1d9cb07f52e3e424aaa7351a3f96c0176476de13359ff2657ec904274d72f9",
+      "url": "https://github.com/jmpijll/slightshot/releases/download/v1.8.0/Slightshot-1.8.0.dmg"
+    },
+    {
+      "asset": "Slightshot-windows-arm64-setup.exe",
+      "size": 58527226,
+      "downloaded_sha256": "a7c8388702e9ab75b6d029b03c10fc434240f3c04ee5e6ed571b1e0d5ac4a721",
+      "url": "https://github.com/jmpijll/slightshot/releases/download/v1.8.0/Slightshot-windows-arm64-setup.exe"
+    },
+    {
+      "asset": "Slightshot-windows-arm64.zip",
+      "size": 57693965,
+      "downloaded_sha256": "8006c6e6eff7c7a030b53a29708f157ac1bad05f2d7b2469c7bca5c4a2c5db42",
+      "url": "https://github.com/jmpijll/slightshot/releases/download/v1.8.0/Slightshot-windows-arm64.zip"
+    },
+    {
+      "asset": "Slightshot-windows-x64-setup.exe",
+      "size": 63107082,
+      "downloaded_sha256": "f19586eddbbe48821d39f1370a4f21904cf81bc787cf153498d22f3554a03081",
+      "url": "https://github.com/jmpijll/slightshot/releases/download/v1.8.0/Slightshot-windows-x64-setup.exe"
+    },
+    {
+      "asset": "Slightshot-windows-x64.zip",
+      "size": 62204695,
+      "downloaded_sha256": "01979cc91140200fd0ab9eec66d1f316490dfb4ebcbe817ec65edb5cea458bff",
+      "url": "https://github.com/jmpijll/slightshot/releases/download/v1.8.0/Slightshot-windows-x64.zip"
+    }
+  ]
+}

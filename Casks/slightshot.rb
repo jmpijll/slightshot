@@ -1,6 +1,6 @@
 cask "slightshot" do
-  version "1.7.1"
-  sha256 "f7c1ee00ec268ab229165d2bdc11041c1be7e871b0f32b28087fcca16fa8de0e"
+  version "1.8.0"
+  sha256 "3d1d9cb07f52e3e424aaa7351a3f96c0176476de13359ff2657ec904274d72f9"
 
   url "https://github.com/jmpijll/slightshot/releases/download/v#{version}/Slightshot-#{version}.dmg"
   name "Slightshot"
@@ -13,7 +13,7 @@ cask "slightshot" do
   end
 
   depends_on arch: :arm64
-  depends_on macos: ">= :sequoia"
+  depends_on macos: :sequoia
 
   app "Slightshot.app"
 
