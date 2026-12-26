@@ -223,6 +223,40 @@ struct V180BugFixTests {
         controller.cancel()
     }
 
+    @Test func bundleSnapshotDetectsExternallyReplacedAppOnDisk() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let contents = dir.appendingPathComponent("Slightshot.app/Contents")
+        let macos = contents.appendingPathComponent("MacOS")
+        try FileManager.default.createDirectory(at: macos, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let bundleURL = dir.appendingPathComponent("Slightshot.app")
+        let execURL = macos.appendingPathComponent("Slightshot")
+        let plistURL = contents.appendingPathComponent("Info.plist")
+        try Data("v1".utf8).write(to: execURL)
+        let plist1 = try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleVersion": "361"], format: .xml, options: 0
+        )
+        try plist1.write(to: plistURL)
+
+        let snapshot = BundleSnapshot.capture(bundleURL: bundleURL, executableURL: execURL)
+        #expect(!snapshot.wasReplacedOnDisk(bundleURL: bundleURL, executableURL: execURL))
+
+        // Changing Info.plist CFBundleVersion flags replacement.
+        let plist2 = try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleVersion": "372"], format: .xml, options: 0
+        )
+        try plist2.write(to: plistURL)
+        #expect(snapshot.wasReplacedOnDisk(bundleURL: bundleURL, executableURL: execURL))
+
+        // Restoring plist matches again; replacing executable with a new inode flags replacement.
+        try plist1.write(to: plistURL)
+        #expect(!snapshot.wasReplacedOnDisk(bundleURL: bundleURL, executableURL: execURL))
+        try FileManager.default.removeItem(at: execURL)
+        try Data("v2".utf8).write(to: execURL)
+        #expect(snapshot.wasReplacedOnDisk(bundleURL: bundleURL, executableURL: execURL))
+    }
+
     // MARK: - Helpers
 
     private final class ActionSpy: OverlayViewDelegate {

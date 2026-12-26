@@ -61,5 +61,10 @@ lint:
 	swiftlint --strict --quiet
 
 clean:
+	@target="$(CURDIR)/$(APP)/Contents/MacOS/Slightshot"; \
+	if [[ -e "$$target" ]] && ps -Ao command= | awk -v target="$$target" '$$0 == target || index($$0, target " ") == 1 { found = 1; exit } END { exit !found }'; then \
+		echo "error: $(APP) is currently running. Quit Slightshot before running make clean." >&2; \
+		exit 1; \
+	fi
 	swift package clean
 	rm -rf build .build

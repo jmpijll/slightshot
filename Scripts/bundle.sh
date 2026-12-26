@@ -5,7 +5,8 @@
 #   VERSION            marketing version          (default: git describe, else 0.0.0)
 #   BUILD              CFBundleVersion            (default: git commit count)
 #   SIGN_IDENTITY      codesign identity          (default: auto-detect Developer ID)
-#   SPARKLE_FEED_URL   appcast URL                (default: GitHub Pages)
+#   OUTPUT_DIR         directory for .app output  (default: build)
+#   SPARKLE_FEED_URL   appcast URL                (default: GitHub Pages for signed builds; omitted for ad-hoc)
 #   SPARKLE_PUBLIC_KEY EdDSA public key           (default: read .sparkle-public-key)
 #   ARCHS              space-separated arch list  (default: arm64)
 set -euo pipefail
@@ -14,12 +15,12 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 APP_NAME="Slightshot"
 BUNDLE_ID="com.jmpijll.slightshot"
-BUILD_DIR="$ROOT/build"
+BUILD_DIR="${OUTPUT_DIR:-$ROOT/build}"
 APP="$BUILD_DIR/$APP_NAME.app"
 
 VERSION="${VERSION:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || echo 0.0.0)}"
 BUILD="${BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
-SPARKLE_FEED_URL="${SPARKLE_FEED_URL:-https://jmpijll.github.io/slightshot/appcast.xml}"
+EXPLICIT_FEED_URL="${SPARKLE_FEED_URL:-}"
 ARCHS="${ARCHS:-arm64}"
 
 if [[ -z "${SPARKLE_PUBLIC_KEY:-}" && -f "$ROOT/.sparkle-public-key" ]]; then
@@ -29,6 +30,25 @@ fi
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
   SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
     | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+fi
+if [[ -z "$SIGN_IDENTITY" ]]; then
+  SIGN_IDENTITY="-"
+fi
+
+if [[ -n "$EXPLICIT_FEED_URL" ]]; then
+  SPARKLE_FEED_URL="$EXPLICIT_FEED_URL"
+elif [[ "$SIGN_IDENTITY" != "-" ]]; then
+  SPARKLE_FEED_URL="https://jmpijll.github.io/slightshot/appcast.xml"
+else
+  SPARKLE_FEED_URL=""
+fi
+
+# Never overwrite an app bundle that is currently running from this exact path.
+# Replacing a running bundle on disk breaks Sparkle's Autoupdate helper and code-signing checks.
+TARGET_EXEC="$APP/Contents/MacOS/$APP_NAME"
+if [[ -e "$TARGET_EXEC" ]] && ps -Ao command= | awk -v target="$TARGET_EXEC" '$0 == target || index($0, target " ") == 1 { found = 1; exit } END { exit !found }'; then
+  echo "error: $APP is currently running. Quit Slightshot first, or set OUTPUT_DIR to build elsewhere." >&2
+  exit 1
 fi
 
 echo "==> $APP_NAME $VERSION ($BUILD) for: $ARCHS"
@@ -98,11 +118,14 @@ cat > "$PLIST" <<PLISTEOF
   <key>NSHighResolutionCapable</key>            <true/>
   <key>NSPrincipalClass</key>                   <string>NSApplication</string>
   <key>NSHumanReadableCopyright</key>           <string>MIT licensed.</string>
-  <key>SUFeedURL</key>                          <string>$SPARKLE_FEED_URL</string>
   <key>SUEnableInstallerLauncherService</key>   <false/>
 </dict>
 </plist>
 PLISTEOF
+
+if [[ -n "$SPARKLE_FEED_URL" ]]; then
+  /usr/libexec/PlistBuddy -c "Add :SUFeedURL string $SPARKLE_FEED_URL" "$PLIST"
+fi
 
 if [[ -n "${SPARKLE_PUBLIC_KEY:-}" ]]; then
   /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $SPARKLE_PUBLIC_KEY" "$PLIST"
@@ -113,9 +136,8 @@ fi
 plutil -lint "$PLIST" > /dev/null
 
 # ---------------------------------------------------------------- signing
-if [[ -z "$SIGN_IDENTITY" ]]; then
-  echo "==> No Developer ID found; ad-hoc signing"
-  SIGN_IDENTITY="-"
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+  echo "==> Ad-hoc signing (production update feed disabled unless SPARKLE_FEED_URL is set)"
 else
   echo "==> Signing as: $SIGN_IDENTITY"
 fi
